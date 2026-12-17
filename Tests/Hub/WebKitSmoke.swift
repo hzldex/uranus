@@ -67,6 +67,7 @@ struct WebKitSmoke {
         try await expect("!!$('welcome') && !document.querySelector('#pinned b') && document.documentElement.scrollWidth <= innerWidth")
         try await expect("$('skip').click(); !$('welcome')")
         try await expect("$('guide').click(); $('flow').open")
+        try await expect("document.querySelectorAll('.guide-steps li').length === 3 && $('guide-create').textContent === t('Create a Hub','创建 Hub')")
         try await expect("$('guide-create').click(); $('new-chat').href === 'codex://threads/new'")
         try await until("!$('use-current').disabled")
         try await expect("$('use-current').textContent === t('Convert “Lead <b>text</b>” to a Hub','将「Lead <b>text</b>」转换为 Hub') && !$('use-current').children.length")

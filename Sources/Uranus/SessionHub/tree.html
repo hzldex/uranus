@@ -768,6 +768,31 @@
       font-weight: 400;
       display: block;
     }
+    .guide-steps {
+      margin: 12px 0;
+      padding-left: 20px;
+      font-size: 12px;
+      line-height: 1.55;
+    }
+    .guide-steps li + li {
+      margin-top: 6px;
+    }
+    .guide-steps li::marker {
+      color: var(--muted);
+      font-weight: 600;
+    }
+    @media (max-height: 480px) {
+      #flow .example {
+        margin: 6px 0;
+        padding: 5px 8px;
+      }
+      #flow .sample-row {
+        line-height: 1.6;
+      }
+      .guide-steps {
+        margin: 8px 0;
+      }
+    }
     .sample-row {
       display: flex;
       align-items: center;
@@ -1258,10 +1283,13 @@
       }
       return sample;
     }
-    const introTitle = t("Keep related chats together", "把相关对话放在一起");
+    const introTitle = t(
+      "Keep related chats together",
+      "把同一项目的会话放在一起",
+    );
     const introText = t(
-      "A Hub is a main chat. Group other chats under it and open each one independently.",
-      "选一条对话作为主会话，把相关讨论放在它下面。每条对话都能单独打开。",
+      "A Hub is your main chat for a project. Add a child chat for each topic.",
+      "Hub 是项目的主会话。每个话题都可以放在一个子会话里单独讨论。",
     );
     function dismissGuide() {
       context.dismissed = true;
@@ -1328,33 +1356,45 @@
       $("tree").prepend(card);
     }
     function guide() {
-      step(t("Getting started", "快速上手"), introText);
-      flow.append(example());
-      choice(
-        "guide-create",
-        t("1. Organize chats", "1. 整理对话"),
+      step(
+        t("Getting started", "快速上手"),
         t(
-          "Create a Hub, then use its Hub badge to add chats. This never merges their histories.",
-          "创建 Hub 后点会话名旁的 Hub 标记添加子会话。各自的聊天记录保持独立。",
+          "Plan in the main chat (the Hub). Use child chats for individual tasks.",
+          "以网站改版为例，主会话（Hub）讨论整体方案，子会话跟进具体任务。",
         ),
-        createFlow,
       );
+      flow.append(example());
+      const steps = element("ol", "guide-steps");
+      for (const instruction of [
+        t(
+          "Click + Hub and pick a main chat.",
+          "点「＋ Hub」，选一条会话作为主会话。",
+        ),
+        t(
+          "Click Add child chats, select chats, then click Add.",
+          "点「添加子会话」，勾选后点「添加」。",
+        ),
+        t(
+          "Expand the main chat to open a child chat.",
+          "点主会话左边的箭头，选个子会话继续聊。",
+        ),
+      ])
+        steps.append(element("li", "", instruction));
       flow.append(
-        element(
-          "p",
-          "",
-          t(
-            "2. Dock the tree from the top of the Uranus Hub page. Use Projects to switch back. Accessibility is optional for scrolling and popup detection.",
-            "2. 在 Uranus 的会话树页点「吸附侧栏」，点「原列表」切回。滚轮接管和弹层检测可按需开启辅助功能权限。",
-          ),
+        steps,
+        actionButton(
+          "guide-create",
+          t("Create a Hub", "创建 Hub"),
+          createFlow,
+          "accent",
         ),
       );
       choice(
         "guide-skill",
-        t("3. Coordinate work", "3. 多会话协作"),
+        t("Delegate tasks with $hub", "用 $hub 分派任务"),
         t(
-          "Optional Skill for delegation, reports and a task board.",
-          "可选安装 $hub，按专题分工、收取回报、查看任务看板。",
+          "Ask the main chat to assign work and summarize progress.",
+          "让主会话把任务分给子会话，再汇总进度。",
         ),
         () => skillPage(),
       );
@@ -1403,8 +1443,8 @@
         "enable-skill",
         t("Coordinate chats with $hub", "启用多会话协作"),
         t(
-          "Optional · See examples and manage the Skill",
-          "可选 · 查看示例和管理 Skill",
+          "Use $hub to assign tasks to child chats and track their progress.",
+          "用 $hub 给子会话分派任务、查看进度。",
         ),
         () => skillPage(r),
       );
@@ -1488,8 +1528,8 @@
       [
         t("Start", "初始化"),
         t(
-          "$hub Make this chat my Hub. List the current topics and tasks without creating demo chats.",
-          "$hub 把当前会话设为 Hub，列出现有分工和待办，暂时不要创建示例会话。",
+          "$hub Make this chat the Hub for my project and list its current tasks.",
+          "$hub 把这条会话设为项目的主会话，列出目前的分工和待办。",
         ),
       ],
       [
@@ -1560,8 +1600,8 @@
       step(
         t("Hub Skill", "多会话协作"),
         t(
-          "Delegate to separate chats, verify results and track tasks. Grouping works without the Skill.",
-          "让主会话按专题分派、核验结果并维护任务看板。只整理对话也可以不装。",
+          "Use $hub in the main chat to assign tasks. Send $hub todo to see progress.",
+          "在主会话里用 $hub 分派任务，发送「$hub todo」查看进度。",
         ),
       );
       const status = element("p", "skill-status", t("Checking…", "检测中…"));
@@ -1589,10 +1629,7 @@
       const messages = {
         absent: t("Not installed", "未安装"),
         current: t("Installed", "已安装"),
-        custom: t(
-          "Existing custom Skill · protected",
-          "已有自定义 Skill，原文件受保护",
-        ),
+        custom: t("Custom Skill installed", "已安装自定义 Skill"),
         newer: t("Newer version installed", "已安装更高版本"),
         update: t("Update available", "有更新"),
       };
@@ -1605,8 +1642,8 @@
         status.append(
           "\n" +
             t(
-              "Uranus won't replace or remove this folder.",
-              "Uranus 不会覆盖或卸载这个目录。",
+              "Manage this version in the folder above.",
+              "如需修改，请在上面的目录中编辑。",
             ),
         );
       const buttons = element("div", "tabs");
@@ -1684,8 +1721,12 @@
           "p",
           "",
           t(
-            "Installation stays local. Cross-chat messages need your permission. No prompt is sent automatically.",
-            "安装只写本机文件，默认目录为 ~/.codex/skills/hub。跨会话消息需要你的授权，不会自动发送提示词。",
+            state === "absent"
+              ? "The default install folder is ~/.codex/skills/hub. Cross-chat messages require your permission."
+              : "Paste the prompt into the main chat and send it. Cross-chat messages require your permission.",
+            state === "absent"
+              ? "默认安装到 ~/.codex/skills/hub。向其他会话发消息需要你的授权。"
+              : "复制提示词后，粘贴到主会话里发送。向其他会话发消息需要你的授权。",
           ),
         ),
       );
@@ -1907,10 +1948,14 @@
             : "",
           editable && allLocal
             ? t(
-                "Select + Hub and choose one chat. Add child chats later from its Hub badge.",
-                "点「＋ Hub」选一条对话即可。点会话名旁的 Hub 标记可以添加子会话。",
+                "To add more chats later, click the Hub badge next to the main chat.",
+                "以后想再添加子会话，点主会话名称旁的「Hub」即可。",
               )
             : "",
+          t(
+            "Select Dock from the Uranus Session Hub page to show this tree in Codex. Select Projects to switch back.",
+            "在 Uranus 的会话树页点「吸附侧栏」，就能在 Codex 里使用会话树。点「原列表」可以切回。",
+          ),
           editable && !allLocal
             ? t(
                 "Add chat accepts a local link or ID.",
