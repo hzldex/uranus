@@ -197,13 +197,9 @@ struct UranusAlert: Identifiable, Equatable {
 }
 
 enum UranusPaths {
-    private static var container: String {
-        Bundle.main.bundleIdentifier == "io.github.hzldex.uranus.hub" ? "Uranus Hub" : "Uranus"
-    }
-
     static var appSupportDir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent(container, isDirectory: true)
+        return base.appendingPathComponent("Uranus", isDirectory: true)
     }
 
     static var configFileURL: URL {
@@ -212,7 +208,7 @@ enum UranusPaths {
 
     static var logsDir: URL {
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first!
-        return base.appendingPathComponent("Logs", isDirectory: true).appendingPathComponent(container, isDirectory: true)
+        return base.appendingPathComponent("Logs/Uranus", isDirectory: true)
     }
 
     static func logFileURL(for agentId: String) -> URL {

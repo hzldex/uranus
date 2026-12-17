@@ -1,7 +1,19 @@
-name: Session Hub preview
+name: Uranus macOS
 on:
   push:
-    branches: [feat/session-hub]
+    paths:
+      - "Sources/**"
+      - "Tests/Hub/**"
+      - "Package.swift"
+      - "scripts/bundle.sh"
+      - ".github/workflows/session-hub.yml"
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "Tests/Hub/**"
+      - "Package.swift"
+      - "scripts/bundle.sh"
+      - ".github/workflows/session-hub.yml"
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,25 +39,24 @@ jobs:
         run: |
           swiftc -parse-as-library -swift-version 5 Tests/Hub/WebKitSmoke.swift -o "$RUNNER_TEMP/WebKitSmoke"
           "$RUNNER_TEMP/WebKitSmoke" build/Uranus.app/Contents/Resources/SessionHub/tree.html
-      - name: Package a separate Apple Silicon preview
+      - name: Verify and package Uranus for Apple Silicon
         run: |
           set -euo pipefail
-          mv build/Uranus.app "build/Uranus Hub.app"
-          app="build/Uranus Hub.app"
+          app="build/Uranus.app"
           plist="$app/Contents/Info.plist"
-          plutil -replace CFBundleIdentifier -string io.github.hzldex.uranus.hub "$plist"
-          plutil -replace CFBundleName -string "Uranus Hub" "$plist"
-          plutil -replace CFBundleDisplayName -string "Uranus Hub" "$plist"
+          for key in CFBundleName CFBundleDisplayName CFBundleExecutable; do
+            test "$(plutil -extract "$key" raw "$plist")" = Uranus
+          done
+          test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.uranus.launcher
           for resource in tree.html codex-tree.js session-hub.js package.json bridge.mjs; do
             test -s "$app/Contents/Resources/SessionHub/$resource"
           done
           lipo "$app/Contents/MacOS/Uranus" -verify_arch arm64
-          codesign --force --sign - "$app"
           codesign --verify --strict "$app"
-          ditto -c -k --keepParent "$app" Uranus-Hub-macOS-arm64.zip
+          ditto -c -k --keepParent "$app" Uranus-macOS-arm64.zip
       - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: Uranus-Hub-macOS-arm64
-          path: Uranus-Hub-macOS-arm64.zip
+          name: Uranus-macOS-arm64
+          path: Uranus-macOS-arm64.zip
           retention-days: 14
           if-no-files-found: error
