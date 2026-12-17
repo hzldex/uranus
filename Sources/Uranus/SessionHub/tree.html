@@ -862,6 +862,7 @@
       button.onclick = () => edit(r, false, false);
       return button;
     }
+    const folded = new Set();
     let dragged = null;
     let busy = false;
     async function request(action, method = "tree") {
@@ -1994,7 +1995,7 @@
       : t("Snapshot", "快照");
     let loaded = false;
     async function update() {
-      if (document.hidden || busy || dragged || $("editor").open) return;
+      if ((loaded && document.hidden) || busy || dragged || $("editor").open) return;
       if (archiveOpen) return fetchArchive();
       busy = true;
       try {
