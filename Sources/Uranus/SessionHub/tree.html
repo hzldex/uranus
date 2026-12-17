@@ -1023,7 +1023,7 @@
       for (const task of tasks)
         lines.push(task.key + " · " + progressLabels[task.state]);
       if (nested.length)
-        lines.push(t("Child chats", "子对话") + " · " + nested.length);
+        lines.push(t("Child chats", "子会话") + " · " + nested.length);
       lines.push(t("View details", "点击查看详情"));
       label(button, lines.join("\n"));
       button.onclick = () => edit(r, false, false);
@@ -1335,7 +1335,7 @@
         t("1. Organize chats", "1. 整理对话"),
         t(
           "Create a Hub, then use its Hub badge to add chats. This never merges their histories.",
-          "创建 Hub 后点会话名旁的 Hub 添加子对话。各自的聊天记录保持独立。",
+          "创建 Hub 后点会话名旁的 Hub 标记添加子会话。各自的聊天记录保持独立。",
         ),
         createFlow,
       );
@@ -1389,10 +1389,10 @@
       );
       choice(
         "add-existing",
-        t("Add existing chats", "添加已有对话"),
+        t("Add child chats", "添加子会话"),
         t(
-          "You can do this later from the Hub badge.",
-          "可以稍后再点 Hub 标记添加。",
+          "Choose one or more existing chats to group under this Hub.",
+          "从已有会话中选择一个或多个，添加到当前 Hub 下。",
         ),
         () => {
           flow.close();
@@ -1422,7 +1422,7 @@
         t("Create a Hub", "创建 Hub"),
         t(
           "Choose a main chat. You can add child chats later.",
-          "选一条主会话就能开始，子对话可以以后再加。",
+          "选一条主会话就能开始，子会话可以以后再加。",
         ),
       );
       const newLink = linkTo(
@@ -1716,18 +1716,16 @@
       $("parents").hidden = $("thread").hidden = true;
       $("picker").hidden = false;
       $("edit-title").textContent = parent
-        ? t("Add chats to Hub", "添加子对话")
+        ? t("Add child chats", "添加子会话")
         : t("New Hub", "新建 Hub");
       $("description").textContent = parent
-        ? t("Main chat: ", "主对话「") +
-          parent.title +
-          t(
-            ". Select top-level chats. Their children stay with them.",
-            "」。勾选顶层对话，已有的子对话会一起移入。",
+        ? t(
+            `Choose chats to group under “${parent.title}”. Their child chats will move with them.`,
+            `勾选要添加到「${parent.title}」下的会话。它们已有的子会话会一起移入。`,
           )
         : t(
             "Select a chat to make it a Hub. You can add child chats later.",
-            "点选一条对话就能设为 Hub，子对话可以以后再加。",
+            "点选一条对话就能设为 Hub，子会话可以以后再加。",
           );
       filter.value = "";
       filter.placeholder = t("Search chats or projects", "搜索对话或项目");
@@ -1797,7 +1795,7 @@
                 ? t("No matching chats", "没有匹配的对话")
                 : t(
                     "No other top-level chats. Create one in Codex first.",
-                    "没有其他顶层对话。请先在 Codex 新建对话。",
+                    "暂无可添加的顶层会话。请先在 Codex 新建会话。",
                   ),
             ),
           );
@@ -1910,7 +1908,7 @@
           editable && allLocal
             ? t(
                 "Select + Hub and choose one chat. Add child chats later from its Hub badge.",
-                "点「＋ Hub」选一条对话即可。点会话名旁的 Hub 标记可以添加子对话。",
+                "点「＋ Hub」选一条对话即可。点会话名旁的 Hub 标记可以添加子会话。",
               )
             : "",
           editable && !allLocal
@@ -2038,7 +2036,7 @@
                 : t("Make Hub", "设为 Hub"),
               () => save({ op: "setHub", id: r.id, enabled: !r.hub }),
             );
-            button(t("Add child chats…", "添加子对话…"), () => pickChats(r));
+            button(t("Add child chats…", "添加子会话…"), () => pickChats(r));
           }
           if (nativeSync) button(t("Archive…", "归档…"), confirmChange);
           button(t("Change grouping", "调整分组"), () => edit(r, false, true));
@@ -2567,7 +2565,7 @@
             title.append(origin);
           } else if (r.hub && allLocal && editable) {
             const badge = element("button", "hub-badge", "Hub");
-            label(badge, t("Add child chats to ", "添加子对话到 ") + r.title);
+            label(badge, t("Add child chats to ", "添加子会话到 ") + r.title);
             badge.onclick = () => pickChats(r);
             title.append(badge);
           }
