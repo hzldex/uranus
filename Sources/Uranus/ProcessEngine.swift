@@ -637,6 +637,9 @@ final class UranusController: ObservableObject {
         process.standardError = logHandle
 
         var env = ProcessInfo.processInfo.environment
+        for key in EnvironmentSanitizer.inheritedProxyKeys {
+            env.removeValue(forKey: key)
+        }
         let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(existing):\(defaultPath)"
@@ -1240,6 +1243,9 @@ final class UranusController: ObservableObject {
         process.standardError = logHandle
 
         var env = ProcessInfo.processInfo.environment
+        for key in EnvironmentSanitizer.inheritedProxyKeys {
+            env.removeValue(forKey: key)
+        }
         let defaultPath = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         if let existing = env["PATH"], !existing.isEmpty {
             env["PATH"] = "\(existing):\(defaultPath)"
