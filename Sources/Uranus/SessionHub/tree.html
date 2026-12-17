@@ -1655,7 +1655,7 @@
       if (children.length) summaryAction(r, children);
       choice(
         "enable-skill",
-        t("Coordinate chats with $hub", "启用多会话协作"),
+        t("Hub Skill and examples", "协作示例与 Skill 管理"),
         t(
           "Describe your goal. The Hub coordinates the work and reports back.",
           "告诉主会话你想做什么，让它安排分工、汇总结果。",
@@ -1798,7 +1798,7 @@
           actionButton(
             "convert-lead",
             t("Make the parent a Hub", "将主会话设为 Hub"),
-            () => makeHub(lead),
+            () => offerSkill(() => makeHub(lead)),
             "accent",
           ),
         );
@@ -1834,7 +1834,108 @@
       flow.close();
       save({ op: "setHub", id: r.id, enabled: true, groupOnly });
     }
-    async function createFlow() {
+    // Skipping applies only to this visit, including the next + Hub click.
+    // Keep the requested action here so setup never sends users to a dead end.
+    let skipSkill = false;
+    let skillCheck = 0;
+    async function offerSkill(resume) {
+      if (skipSkill) return resume();
+      const check = ++skillCheck;
+      const previous = flow.open ? $("flow-title") : null;
+      let status;
+      try {
+        status = await request("status", "skill");
+      } catch {}
+      if (
+        check !== skillCheck ||
+        $("editor").open ||
+        (flow.open ? $("flow-title") : null) !== previous
+      )
+        return;
+      if (status && status.state !== "absent") return resume();
+
+      step(
+        t("Install the Hub Skill?", "安装 Hub Skill？"),
+        t(
+          "Tell the main chat your goal. It can assign work to child chats, track progress and summarize results.",
+          "告诉主会话你的目标，它会把任务分给合适的子会话，跟进进度并汇总结果。",
+        ),
+      );
+      const hint = element(
+        "p",
+        "skill-status",
+        status
+          ? t(
+              "You can still organize chats without the Skill.",
+              "暂不安装也可以整理会话。",
+            )
+          : t(
+              "Couldn’t check the Skill. Try again.",
+              "暂时无法确认安装状态，请重试。",
+            ),
+      );
+      const active = () => flow.open && hint.isConnected;
+      function proceed() {
+        flow.close();
+        resume();
+      }
+      const later = actionButton(
+        "skip-install",
+        t("Not now", "暂不安装"),
+        () => {
+          skipSkill = true;
+          proceed();
+        },
+        "quiet",
+      );
+      const install = actionButton(
+        "offer-install",
+        status ? t("Install and continue", "安装并继续") : t("Retry", "重试"),
+        async () => {
+          if (!status) return offerSkill(resume);
+          install.disabled = later.disabled = true;
+          install.textContent = t("Installing…", "正在安装…");
+          let result;
+          try {
+            result = await request("install", "skill");
+          } catch {}
+          if (!active()) return;
+          if (result?.state !== "current") {
+            status = null;
+            hint.textContent = t(
+              "Installation failed. Check folder permissions and retry.",
+              "安装失败，请检查目录权限后重试。",
+            );
+            install.textContent = t("Retry", "重试");
+            install.disabled = later.disabled = false;
+            return;
+          }
+          if (result.discovered === false) {
+            hint.textContent = t(
+              "Installed. Check that Hub is enabled in Codex → Skills.",
+              "已安装。请到 Codex 的 Skills 设置中确认 Hub 已启用。",
+            );
+            later.remove();
+            install.textContent = t("Continue", "继续");
+            install.disabled = false;
+            install.onclick = proceed;
+            return;
+          }
+          proceed();
+        },
+        "accent",
+      );
+      flow.append(hint, install, later);
+    }
+    window.openHub = () => {
+      if (flow.open || $("editor").open) return;
+      skipSkill = false;
+      offerSkill(() => {});
+    };
+    function createFlow() {
+      return offerSkill(chooseMainChat);
+    }
+    async function chooseMainChat() {
       step(
         t("Create a Hub", "创建 Hub"),
         t(
@@ -2500,7 +2601,10 @@
               r.hub
                 ? t("Remove Hub label", "取消 Hub 标记")
                 : t("Make Hub and initialize", "设为 Hub 并初始化"),
-              () => save({ op: "setHub", id: r.id, enabled: !r.hub }),
+              () =>
+                r.hub
+                  ? save({ op: "setHub", id: r.id, enabled: false })
+                  : offerSkill(() => makeHub(r)),
             );
             if (r.hub) {
               button(t("Reinitialize Hub", "重新初始化主会话"), () =>
@@ -3045,7 +3149,7 @@
           } else if (r.hub && allLocal && editable) {
             const badge = element("button", "hub-badge", "Hub");
             label(badge, t("Add child chats to ", "添加子会话到 ") + r.title);
-            badge.onclick = () => pickChats(r);
+            badge.onclick = () => offerSkill(() => pickChats(r));
             title.append(badge);
           }
           row.append(title);
@@ -3232,6 +3336,7 @@
     $("tree").append(
       element("p", "empty", t("Loading chats…", "正在读取本机会话…")),
     );
+    if (window.hubEntry) window.openHub();
     update();
     setInterval(update, 5000);
     document.addEventListener("visibilitychange", () => {

@@ -283,11 +283,16 @@ struct HubWebView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onOpen: onOpen) }
 
     func makeNSView(context: Context) -> WKWebView {
-        Self.makeTree(context.coordinator)
+        Self.makeTree(context.coordinator, openedByUser: true)
     }
 
-    static func makeTree(_ coordinator: Coordinator) -> WKWebView {
+    static func makeTree(_ coordinator: Coordinator, openedByUser: Bool = false) -> WKWebView {
         let config = WKWebViewConfiguration()
+        // Prompt on explicit entry, never when the dock restores in the background.
+        if openedByUser {
+            config.userContentController.addUserScript(WKUserScript(
+                source: "window.hubEntry = true", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         config.websiteDataStore = .nonPersistent()
         config.userContentController.addScriptMessageHandler(coordinator, contentWorld: .page, name: "sessionHub")
         let web = HubTreeWebView(frame: .zero, configuration: config)

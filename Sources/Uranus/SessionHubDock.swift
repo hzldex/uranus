@@ -357,7 +357,10 @@ final class SessionHubDock: NSObject, ObservableObject {
         }
     }
 
-    @objc private func returnToTree() { switchTree() }
+    @objc private func returnToTree() {
+        switchTree()
+        tree?.evaluateJavaScript("window.openHub?.()", completionHandler: nil)
+    }
 
     private func hide() {
         wheelRect = nil
