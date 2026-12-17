@@ -549,7 +549,7 @@ export async function syncThread(request, action) {
 const taskStates = new Map([
   ["待决策", "decision"],
   ["阻塞", "blocked"],
-  ["进行中", "running"],
+  ["进行中", "assigned"],
   ["待核验", "review"],
   ["待派", "queued"],
   ["完成", "done"],
@@ -564,11 +564,27 @@ const priority = [
   "review",
   "unavailable",
   "queued",
+  "assigned",
   "reported",
   "done",
 ];
 function mostUrgent(states) {
   return priority.find((state) => states.includes(state));
+}
+
+// Read only Desktop's current local unread lists. The legacy migration
+// snapshot and durable (remote) hosts may still contain already-opened IDs.
+export function localUnread(state) {
+  const unread = new Set();
+  if (state?.version !== 1) return unread;
+  for (const hosts of Object.values(state.unreadByIdentity ?? {})) {
+    for (const [host, ids] of Object.entries(hosts ?? {})) {
+      if ((host === "local" || host.startsWith("local:")) && Array.isArray(ids))
+        for (const id of ids)
+          if (typeof id === "string" && uuid.test(id)) unread.add(id);
+    }
+  }
+  return unread;
 }
 
 export function panelProgress(
@@ -578,6 +594,7 @@ export function panelProgress(
     "session-hub",
     "boards",
   ),
+  unread = new Set(),
 ) {
   function visit(row, parent, assigned) {
     const children = new Map(row.children.map((child) => [child.id, []]));
@@ -626,7 +643,9 @@ export function panelProgress(
     const flags = tasks.map((t) => t.state);
     if (row.status === "failed") flags.push("failed");
     if (row.status === "inProgress") flags.push("running");
-    if (changed) flags.push(callback ? "report" : "updated");
+    // Viewing a reply clears its notification without accepting the task.
+    if (changed && unread.has(row.id))
+      flags.push(callback ? "report" : "updated");
     else if (callback && !assigned.length) flags.push("reported");
     const missingTurn = assigned.some(
       (task) => task.state === "完成" && !task.turn,
@@ -657,7 +676,13 @@ export function panelProgress(
         .map((n) => n.state)
         .filter((s) => row.status !== "inProgress" || s !== "updated"),
     ]);
-    if (state) row.progress = { state, tasks, nested };
+    if (state)
+      row.progress = {
+        state,
+        tasks,
+        nested,
+        inherited: !flags.includes(state),
+      };
   }
   for (const row of rows) visit(row, null, []);
 }
@@ -688,7 +713,6 @@ export function desktopHub(hub, request) {
         if (t.section?.id === PINNED && visible.has(t.id)) pins.push(t.id);
       cursor = page.nextCursor;
     } while (cursor);
-    panelProgress(view.rows);
     return { ...view, pins, nativeSync: true };
   }
   return (action) => {

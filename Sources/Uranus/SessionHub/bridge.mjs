@@ -13,7 +13,9 @@ import {
   DesktopError,
   forest,
   listed,
+  localUnread,
   options,
+  panelProgress,
   snapshot,
   writers,
 } from "./codex-tree.js";
@@ -50,7 +52,7 @@ function localScope() {
 
 // Older app versions store local project assignments outside thread/list.
 // Limit field selection to project metadata for the visible chats.
-async function labelProjects(view) {
+async function desktopMetadata(view) {
   let db;
   try {
     const { DatabaseSync } = await import("node:sqlite");
@@ -78,8 +80,10 @@ async function labelProjects(view) {
         row.rank = order.includes(key) ? order.indexOf(key) : 1000;
       }
     }
+    return localUnread(read("electron-thread-read-state-v1"));
   } catch {
-    /* Folder basenames remain available without SQLite. */
+    // Keep folder basenames and live activity, but don't invent unread alerts.
+    return new Set();
   } finally {
     db?.close();
   }
@@ -269,7 +273,7 @@ async function dispatch({ method, action }) {
   const before = notify ? await hub() : null;
   const view = await hub(action ?? undefined);
   if (notify) notifications.change(action, before, view);
-  await labelProjects(view);
+  panelProgress(view.rows, undefined, await desktopMetadata(view));
   return view;
 }
 try {

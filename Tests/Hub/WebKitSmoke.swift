@@ -76,6 +76,8 @@ struct WebKitSmoke {
             fatalError("Timed out " + code)
         }
         try await expect("!!$('welcome') && !document.querySelector('#pinned b') && document.documentElement.scrollWidth <= innerWidth")
+        try await expect("progressLabel({state:'running',inherited:true}) === t('Child running','子会话运行中') && progressLabel({state:'running'}) === t('Running','进行中')")
+        try await expect("progressLabel({state:'updated',inherited:true}) === t('Child updated','子会话更新')")
         try await expect("$('skip').click(); !$('welcome')")
         try await expect("context.pending='waiting'; showWelcome(); $('welcome').nextElementSibling === $('pinned') && $('welcome').textContent.includes(t('website redesign','网站改版'))")
         try await expect("$('cancel-new').click(); !$('welcome')")

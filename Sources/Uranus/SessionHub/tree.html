@@ -1065,16 +1065,25 @@
       updated: t("Updated", "有更新"),
       reported: t("Replied", "已回报"),
       running: t("Running", "进行中"),
+      assigned: t("Task in progress", "任务进行中"),
       review: t("Review", "待核验"),
       unavailable: t("Unavailable", "未同步"),
       queued: t("Queued", "待派"),
       done: t("Done", "已完成"),
     };
+    function progressLabel({ state, inherited }) {
+      if (inherited) {
+        if (state === "running") return t("Child running", "子会话运行中");
+        if (state === "updated") return t("Child updated", "子会话更新");
+        if (state === "report") return t("Child replied", "子会话回报");
+      }
+      return progressLabels[state];
+    }
     function progressButton(r) {
       const { state, tasks, nested } = r.progress;
-      const button = element("button", "progress", progressLabels[state]);
+      const button = element("button", "progress", progressLabel(r.progress));
       button.dataset.state = state;
-      const lines = [progressLabels[state] + " · " + r.title];
+      const lines = [progressLabel(r.progress) + " · " + r.title];
       for (const task of tasks)
         lines.push(task.key + " · " + progressLabels[task.state]);
       if (nested.length)
@@ -2413,7 +2422,7 @@
           }
         }
         if (r.progress) {
-          field(t("Progress", "进度"), progressLabels[r.progress.state]);
+          field(t("Progress", "进度"), progressLabel(r.progress));
           if (
             r.progress.state === "unavailable" &&
             !r.boardUnavailable &&

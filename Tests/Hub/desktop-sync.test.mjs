@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   activeTurn,
+  localUnread,
   panelProgress,
   desktopHub,
   syncThread,
@@ -147,7 +148,7 @@ test("board changes use only direct members and distinguish a new reply from a n
     summary: "sensitive",
     evidence: "private path",
   };
-  const get = (changes = {}, parent = {}) => {
+  const get = (changes = {}, parent = {}, unread = new Set([childId])) => {
     const child = {
       id: childId,
       parent: id,
@@ -158,7 +159,7 @@ test("board changes use only direct members and distinguish a new reply from a n
       ...changes,
     };
     const hub = { id, hub: true, children: [child], ...parent };
-    panelProgress([hub], dir);
+    panelProgress([hub], dir, unread);
     return { hub, child };
   };
   writeFileSync(file, JSON.stringify([task]));
@@ -181,7 +182,39 @@ test("board changes use only direct members and distinguish a new reply from a n
     get({ turn: "t2", status: "inProgress" }).child.progress.state,
     "running",
   );
-  assert.equal(get({ turn: "t2" }).child.progress.state, "updated");
+  const newer = { turn: "t2" };
+  assert.equal(get(newer).child.progress.state, "updated");
+  const desktop = (ids) =>
+    localUnread({
+      version: 1,
+      unreadByIdentity: {
+        user: { "local:home": ids, "durable:remote": [childId] },
+      },
+      legacyMigration: { unreadThreadIdsByHostId: { local: [childId] } },
+    });
+  const unread = get(newer, {}, desktop([childId]));
+  assert.equal(unread.hub.progress.state, "updated");
+  assert.equal(unread.hub.progress.inherited, true);
+  const seen = get(newer, {}, desktop([]));
+  assert.equal(seen.child.progress.state, "done");
+  assert.equal(seen.hub.progress, undefined);
+  assert.equal(
+    get(newer, { rootTurn: "t2", callback: childId }, desktop([])).child
+      .progress.state,
+    "done",
+  );
+  const live = get({ turn: "t3", status: "inProgress" }, {}, desktop([]));
+  assert.equal(live.child.progress.state, "running");
+  assert.equal(live.child.progress.inherited, false);
+  assert.equal(live.hub.progress.inherited, true);
+  assert.equal(
+    get({ turn: "t4" }, {}, desktop([childId])).child.progress.state,
+    "updated",
+  );
+  assert.equal(get(newer, {}, localUnread(null)).hub.progress, undefined);
+  writeFileSync(file, JSON.stringify([{ ...task, state: "进行中" }]));
+  assert.equal(get(newer, {}, desktop([])).child.progress.state, "assigned");
+  writeFileSync(file, JSON.stringify([task]));
   const reply = get({ turn: "t2" }, { rootTurn: "t2", callback: childId });
   assert.equal(reply.child.progress.state, "report");
   assert.deepEqual(reply.hub.progress.nested, [
