@@ -39,7 +39,7 @@ jobs:
           for resource in tree.html codex-tree.js session-hub.js package.json bridge.mjs; do
             test -s "$app/Contents/Resources/SessionHub/$resource"
           done
-          lipo -verify_arch arm64 "$app/Contents/MacOS/Uranus"
+          lipo "$app/Contents/MacOS/Uranus" -verify_arch arm64
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
           ditto -c -k --keepParent "$app" Uranus-Hub-macOS-arm64.zip
