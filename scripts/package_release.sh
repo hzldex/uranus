@@ -19,6 +19,9 @@ cd "$PROJECT_DIR"
 SDK_PATH="$(xcrun --show-sdk-path)"
 
 SOURCES=(
+  "$PROJECT_DIR/Sources/Uranus/HubDockLayout.swift"
+  "$PROJECT_DIR/Sources/Uranus/HubDockMetadata.swift"
+  "$PROJECT_DIR/Sources/Uranus/SessionHubDock.swift"
   "$PROJECT_DIR/Sources/Uranus/SessionHubView.swift"
   "$PROJECT_DIR/Sources/Uranus/Theme.swift"
   "$PROJECT_DIR/Sources/Uranus/Models.swift"

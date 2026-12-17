@@ -41,6 +41,13 @@ struct WebKitSmoke {
         let interaction = """
         (() => {
           if (document.querySelector('#pinned b') || document.documentElement.scrollWidth > innerWidth) return false;
+          window.enableDock();
+          window.enableDock();
+          if (document.querySelectorAll('#return-projects').length !== 1) return false;
+          window.dockSelect('worker');
+          if (!$('worker')?.closest('.row').classList.contains('current')) return false;
+          window.dockHover([20,80]);
+          window.dockHover(null);
           document.querySelector('#pinned .branch').click();
           if (!document.querySelector('#pinned a[data-chat=worker]')) return false;
           $('new-hub').click();

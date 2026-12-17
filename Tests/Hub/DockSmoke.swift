@@ -1,0 +1,93 @@
+import AppKit
+import SQLite3
+
+@main
+struct DockSmoke {
+    @MainActor static func main() throws {
+        NSApplication.shared.setActivationPolicy(.accessory)
+        let host = CGRect(x: 96, y: 0, width: 1728, height: 1050)
+        var layout = HubDockLayout()
+        layout.synchronize(rows: 0)
+        let original = layout.frame(window: host, screenHeight: 1050, width: 417)!
+        precondition(original == CGRect(x: 99, y: 46, width: 407, height: 804))
+        let moved = host.offsetBy(dx: -1580, dy: -170)
+        precondition(layout.frame(window: moved, screenHeight: 1050, width: 417) == original.offsetBy(dx: -1580, dy: 170))
+        precondition(layout.frame(window: host, screenHeight: 1050, width: 174) == nil)
+        let narrow = CGRect(x: 10, y: 20, width: 740, height: 800)
+        precondition(layout.frame(window: narrow, screenHeight: 1050, width: 417) == nil)
+        let wheel = layout.wheelArea(window: host, width: 417)
+        precondition(wheel.contains(CGPoint(x:150,y:182)) && !wheel.contains(CGPoint(x:150,y:122)))
+        precondition(!wheel.contains(CGPoint(x:520,y:182)) && !wheel.contains(CGPoint(x:150,y:1027)))
+        layout.synchronize(rows: 1)
+        precondition(layout.top == 231)
+        let manual = layout.resized(.right, delta: CGPoint(x:-20,y:0),width:417,height:1050)
+        precondition(manual.inset == 20 && manual.top == layout.top)
+        let badge = HubDockLayout.badge(original)
+        precondition(badge.origin.y == original.maxY + 4)
+        var overlays = HubDockOverlays()
+        func step(_ x: CGFloat,_ y: CGFloat,_ release: Bool = false, escape: Bool = false) -> CGFloat {
+            overlays.update(point: CGPoint(x:x,y:y), width:417,height:1050,bottom:46,rows:1,total:8,
+                            released:release,escape:escape,now:10)
+        }
+        precondition(step(351,1027) == 40)
+        precondition(step(351,1027,true) == 174)
+        overlays.observeFooter(216)
+        precondition(step(452,981) == 170)
+        precondition(step(22,1027,true) == 284)
+        precondition(step(80,820) == 284)
+        precondition(step(80,820,escape:true) == 0)
+        _ = step(120,206,true)
+        _ = step(492,415,true)
+        precondition(overlays.editing)
+        _ = step(30,175,true)
+        precondition(overlays.editing)
+        _ = step(382,142,true)
+        precondition(!overlays.editing)
+        precondition(HubDockOverlays.clearance(CGRect(x:318,y:852,width:261,height:156),role:"AXGroup",
+                                              window:host,width:417,anchor:447) == 216)
+        precondition(HubDockOverlays.clearance(CGRect(x:96,y:411,width:417,height:593),role:"AXGroup",
+                                              window:host,width:417,anchor:447) == nil)
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:root) }
+        let date = DateFormatter()
+        date.dateFormat = "yyyy/MM/dd"
+        date.locale = Locale(identifier:"en_US_POSIX")
+        let logs = root.appendingPathComponent(date.string(from:Date()))
+        try FileManager.default.createDirectory(at:logs,withIntermediateDirectories:true)
+        let file = logs.appendingPathComponent("codex-desktop-test-300-t0-test.log")
+        let id = UUID().uuidString.lowercased()
+        let prefix = "2026-12-17T12:00:00.000Z info [electron-message-handler] IAB_LIFECYCLE received browser sidebar owner sync browserTabId=null ownerRoutePath="
+        let row = prefix + "/local/" + id + " windowId=1\n"
+        try Data(row.utf8).write(to:file)
+        var reader = HubRouteReader()
+        reader.poll(pid:300,root:root,now:1)
+        precondition(reader.selected == id)
+        try Data((row+"user text "+row+prefix+"/dots windowId=1").utf8).write(to:file)
+        reader.poll(pid:300,root:root,now:2)
+        precondition(reader.selected == id)
+        try Data((row+"user text "+row+prefix+"/dots windowId=1\n").utf8).write(to:file)
+        reader.poll(pid:300,root:root,now:3)
+        precondition(reader.selected == nil)
+
+        var db: OpaquePointer?
+        precondition(sqlite3_open(root.appendingPathComponent(".codex-global-state.sqlite").path, &db) == SQLITE_OK)
+        let sql = #"""
+        CREATE TABLE settings(key text, value text);
+        INSERT INTO settings VALUES ('sidebar-width','417.65');
+        INSERT INTO settings VALUES ('sidebar-customization-snapshots-v2','{"[\"a\"]":{"order":["one","two"],"pinOverrides":{"one":true,"two":false}}}');
+        """#
+        precondition(sqlite3_exec(db,sql,nil,nil,nil) == SQLITE_OK)
+        sqlite3_close(db)
+        precondition(HubSidebarPreferences.read(home: root) == HubSidebarPreferences(width:417,pinned:1,total:2))
+        let first = HubPipe.acquire(), second = HubPipe.acquire()
+        precondition(first === second)
+        first.release()
+        second.release()
+        let panel = HubWindow(badge:false)
+        panel.setFrame(original,display:false)
+        precondition(panel.isFloatingPanel && panel.canBecomeKey && panel.frame == original)
+        panel.close()
+        print("Dock geometry, wheel boundaries, menu transitions, route sync, SQLite preferences, shared pipe and NSPanel passed")
+    }
+}

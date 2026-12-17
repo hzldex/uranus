@@ -862,6 +862,29 @@
       button.onclick = () => edit(r, false, false);
       return button;
     }
+    let hoverPoint = null, hovered = null;
+    function refreshHover() {
+      const hit = hoverPoint && document.elementFromPoint(...hoverPoint)?.closest(".row");
+      if (hit === hovered) return;
+      hovered?.classList.remove("pointer-over");
+      hovered = hit;
+      hovered?.classList.add("pointer-over");
+    }
+    window.enableDock = () => {
+      if ($("return-projects")) return;
+      document.documentElement.classList.add("native-hover");
+      const button = element("a","back",t("Projects","原列表"));
+      button.id = "return-projects";
+      button.href = "sessionhub://hide";
+      document.querySelector(".bar").append(button);
+      window.dockHover = point => { hoverPoint = point; refreshHover(); };
+      window.dockSelect = selectSession;
+      window.dockScroll = delta => {
+        if (!$("editor").open && $("menu").hidden) $("tree").scrollBy(0, delta);
+      };
+      document.addEventListener("scroll",refreshHover,{passive:true,capture:true});
+      $("editor").addEventListener("close",refreshHover);
+    };
     const folded = new Set();
     let dragged = null;
     let busy = false;
@@ -1956,6 +1979,7 @@
           : element("p", "empty", t("No matching sessions", "没有匹配的会话")),
       );
       highlight(selected);
+      if (hoverPoint) refreshHover();
       if (pendingReveal && !q && $(pendingReveal)) {
         $(pendingReveal).closest(".row").scrollIntoView({ block: "nearest" });
         pendingReveal = null;

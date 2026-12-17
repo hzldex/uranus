@@ -2,9 +2,7 @@ import AppKit
 import SwiftUI
 import WebKit
 
-// The launcher never needs a broad Apple Events or Accessibility grant to
-// display a tree. Only the separately installed floating panel uses those APIs.
-private enum HubRuntime {
+enum HubRuntime {
     static var assets: URL {
         #if SWIFT_PACKAGE
         return Bundle.module.resourceURL!.appendingPathComponent("SessionHub")
@@ -18,12 +16,6 @@ private enum HubRuntime {
         guard Bundle(url: url)?.bundleIdentifier == "com.openai.codex" else { return nil }
         return url
     }.first
-    static var companion: URL? {
-        let url = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Applications/Session Hub.app")
-        return Bundle(url: url)?.bundleIdentifier == "local.sessionhub.panel" ? url : nil
-    }
-
     static func executable(_ name: String) -> URL? {
         guard let url = desktop?.appendingPathComponent("Contents/Resources/" + name),
               FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
@@ -31,9 +23,27 @@ private enum HubRuntime {
     }
 }
 
-// One serial pipe per visible Hub page. No listener, shell expansion or logging
+// Both views lease the same serial pipe. No listener, shell expansion or logging
 // of chat data. Shutdown drains a pending write before closing the child stdin.
-private final class HubPipe: @unchecked Sendable {
+final class HubPipe: @unchecked Sendable {
+    @MainActor private static var active: HubPipe?
+    @MainActor private var leases = 0
+
+    @MainActor static func acquire() -> HubPipe {
+        let pipe = active ?? HubPipe()
+        active = pipe
+        pipe.leases += 1
+        return pipe
+    }
+
+    @MainActor func release() {
+        leases -= 1
+        if leases == 0 {
+            Self.active = nil
+            close()
+        }
+    }
+
     private let queue = DispatchQueue(label: "Uranus.sessionHub")
     private var child: Process?
     private var input: FileHandle?
@@ -115,13 +125,21 @@ private final class HubPipe: @unchecked Sendable {
     }
 }
 
-private struct HubWebView: NSViewRepresentable {
+struct HubWebView: NSViewRepresentable {
     let onOpen: () -> Void
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-        let pipe = HubPipe()
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+        let pipe = HubPipe.acquire()
         let onOpen: () -> Void
+        var showProjects: (() -> Void)?
+        var didLoad: (() -> Void)?
         init(onOpen: @escaping () -> Void) { self.onOpen = onOpen }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { didLoad?() }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            HubWebView.load(webView)
+        }
 
         func userContentController(_ userContentController: WKUserContentController,
                                    didReceive message: WKScriptMessage,
@@ -144,6 +162,11 @@ private struct HubWebView: NSViewRepresentable {
                 return
             }
             decisionHandler(.cancel)
+            if action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,
+               action.request.url?.absoluteString == "sessionhub://hide" {
+                showProjects?()
+                return
+            }
             guard action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,
                   let url = action.request.url, url.scheme == "codex", url.host == "threads",
                   let id = UUID(uuidString: url.lastPathComponent),
@@ -158,15 +181,23 @@ private struct HubWebView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onOpen: onOpen) }
 
     func makeNSView(context: Context) -> WKWebView {
+        Self.makeTree(context.coordinator)
+    }
+
+    static func makeTree(_ coordinator: Coordinator) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
-        config.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "sessionHub")
-        let web = WKWebView(frame: .zero, configuration: config)
-        web.navigationDelegate = context.coordinator
+        config.userContentController.addScriptMessageHandler(coordinator, contentWorld: .page, name: "sessionHub")
+        let web = HubTreeWebView(frame: .zero, configuration: config)
+        web.navigationDelegate = coordinator
         web.allowsMagnification = false
+        load(web)
+        return web
+    }
+
+    static func load(_ web: WKWebView) {
         let page = try? String(contentsOf: HubRuntime.assets.appendingPathComponent("tree.html"), encoding: .utf8)
         web.loadHTMLString(page ?? "<p>缺少 Session Hub 资源。</p>", baseURL: nil)
-        return web
     }
 
     func updateNSView(_ web: WKWebView, context: Context) {}
@@ -175,7 +206,7 @@ private struct HubWebView: NSViewRepresentable {
         web.stopLoading()
         web.navigationDelegate = nil
         web.configuration.userContentController.removeScriptMessageHandler(forName: "sessionHub", contentWorld: .page)
-        coordinator.pipe.close()
+        coordinator.pipe.release()
     }
 }
 
@@ -183,7 +214,7 @@ struct SessionHubView: View {
     var back: () -> Void
     var dismiss: () -> Void
     @State private var generation = 0
-    @State private var companionError = false
+    @ObservedObject private var dock = SessionHubDock.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -192,17 +223,10 @@ struct SessionHubView: View {
                 Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(UranusTheme.indigo)
                 Text("Session Hub").font(.system(size: 14, weight: .semibold))
                 Spacer()
-                if let companion = HubRuntime.companion, let desktop = HubRuntime.desktop {
-                    Button("吸附侧栏") {
-                        Task { @MainActor in
-                            do {
-                                _ = try await NSWorkspace.shared.openApplication(at: desktop, configuration: .init())
-                                let config = NSWorkspace.OpenConfiguration()
-                                config.activates = false
-                                _ = try await NSWorkspace.shared.openApplication(at: companion, configuration: config)
-                                dismiss()
-                            } catch { companionError = true }
-                        }
+                if HubRuntime.desktop != nil {
+                    Button(dock.enabled ? "停用吸附" : "吸附侧栏") {
+                        dock.toggle()
+                        if dock.enabled { dismiss() }
                     }.font(.system(size: 12)).foregroundStyle(UranusTheme.indigo)
                 }
                 Button { generation += 1 } label: { Image(systemName: "arrow.clockwise") }.help("重新连接会话树")
@@ -211,7 +235,7 @@ struct SessionHubView: View {
             .padding(.horizontal, 16)
             .frame(height: 44)
             Divider()
-            if companionError { Text("未能打开独立侧栏").font(.caption).foregroundStyle(.secondary) }
+
             if HubRuntime.executable("node") != nil && HubRuntime.executable("codex-cli/bin/codex") != nil {
                 HubWebView(onOpen: dismiss).id(generation)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
