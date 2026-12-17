@@ -1352,7 +1352,7 @@
     }
     function showWelcome() {
       $("welcome")?.remove();
-      if (archiveOpen || $("search").value) return;
+      if (!context.pending && (archiveOpen || $("search").value)) return;
       const first = !flatten(rows).some((r) => r.hub);
       if (!context.pending && (context.dismissed || !first)) return;
       const card = element("section", "welcome");
@@ -1366,26 +1366,54 @@
         },
         "dismiss",
       );
+      const waiting = context.pending === "waiting";
       label(close, t("Dismiss", "关闭"));
-      card.append(close);
+      if (!waiting && context.pending !== "saving") card.append(close);
       if (context.pending) {
-        card.append(
-          element("h2", "", t("Finish creating your Hub", "完成 Hub 创建")),
-          element(
-            "p",
-            "",
-            t(
-              "Send your first message in Codex, then choose the saved chat here.",
-              "先在 Codex 发第一条消息，保存后回来选中那条对话。",
+        if (waiting) {
+          card.append(
+            element(
+              "h2",
+              "",
+              t("Check the project in Codex", "先确认 Codex 里选对了项目"),
             ),
-          ),
-          actionButton(
-            "continue-new",
-            t("Choose chat", "选择主会话"),
-            createFlow,
-            "accent",
-          ),
-        );
+            element(
+              "p",
+              "",
+              t(
+                "Describe the focus, e.g. “This Hub is for the website redesign.” Send to create the Hub.",
+                "写明方向就好，例如「这个 Hub 负责网站改版」。发送后自动创建 Hub。",
+              ),
+            ),
+            actionButton(
+              "cancel-new",
+              t("Cancel automatic creation", "取消自动创建"),
+              finishNew,
+              "quiet",
+            ),
+          );
+        } else if (context.pending === "saving") {
+          card.append(element("p", "", t("Creating Hub…", "正在创建 Hub…")));
+        } else {
+          card.append(
+            element(
+              "p",
+              "",
+              t(
+                "Couldn’t identify the new chat. Choose the chat you want to use.",
+                "没能确认新会话。请手动选择主会话。",
+              ),
+            ),
+            actionButton(
+              "continue-new",
+              t("Choose chat", "选择主会话"),
+              createFlow,
+              "accent",
+            ),
+          );
+        }
+        $("pinned").before(card);
+        return;
       } else {
         card.append(
           element("h2", "", introTitle),
@@ -1419,8 +1447,8 @@
       const steps = element("ol", "guide-steps");
       for (const instruction of [
         t(
-          "Click + Hub and pick a main chat.",
-          "点「＋ Hub」，选一条会话作为主会话。",
+          "Choose New main chat. Check the project and send the topic.",
+          "新建主会话，选对项目，发一句这个 Hub 负责什么。",
         ),
         t(
           "Click Add child chats, select chats, then click Add.",
@@ -1821,15 +1849,21 @@
       const newLink = linkTo(
         "new-chat",
         t("New main chat", "新建主会话"),
-        "codex://threads/new",
+        "sessionhub://new/init/" + (zh ? "zh" : "en"),
       );
+      initialize.onchange = () => {
+        newLink.href =
+          "sessionhub://new/" +
+          (initialize.checked ? "init/" : "group/") +
+          (zh ? "zh" : "en");
+      };
       newLink.append(
         element(
           "small",
           "",
           t(
-            "Open Codex, send a message, then return to confirm.",
-            "前往 Codex，发出第一条消息后回这里确认。",
+            "Check the project in Codex, then send a sentence about the focus. Your Hub will be created automatically.",
+            "在 Codex 里选对项目，写一句这个 Hub 负责什么。发送后自动创建。",
           ),
         ),
       );
@@ -1870,13 +1904,16 @@
       current.disabled = false;
       current.onclick = () => makeHub(r, !initialize.checked);
     }
-    window.newChatFailed = () =>
-      notice(
-        t(
-          "Open New chat in Codex, then return here.",
-          "请在 Codex 点 New chat，保存后再回来选择。",
-        ),
-      );
+    window.newChatChanged = async () => {
+      try {
+        context = await request(null, "context");
+        showWelcome();
+      } catch {}
+    };
+    window.newHubCreated = () => {
+      notice(t("Hub created", "Hub 已创建"));
+      update();
+    };
     const prompts = [
       [
         t("Investigate", "排查问题"),

@@ -94,6 +94,8 @@ final class SessionHubDock: NSObject, ObservableObject {
     private var prefs = HubSidebarPreferences()
     private var overlays = HubDockOverlays()
     private var route = HubRouteReader()
+    private var creation: Task<Void, Never>?
+    private(set) var newChatState = ""
     private var selection: String?
     private var lastHover: CGPoint?
     private var lastFrame = CGRect.zero
@@ -130,15 +132,40 @@ final class SessionHubDock: NSObject, ObservableObject {
 
     func toggle() {
         if enabled { stop(); defaults.set(false, forKey: "hub.docked"); return }
+        openDesktop()
+    }
+
+    // Only these four links can open a draft. The page cannot supply arbitrary
+    // prompt text, a project, or a send action through Desktop's URL handler.
+    struct NewChat {
+        let language: String
+        let groupOnly: Bool
+        let url: URL
+
+        init?(_ link: URL) {
+            let lang = link.lastPathComponent
+            guard ["zh", "en"].contains(lang) else { return nil }
+            let group = link.absoluteString == "sessionhub://new/group/" + lang
+            guard group || link.absoluteString == "sessionhub://new/init/" + lang else { return nil }
+            var draft = URLComponents(string: "codex://threads/new")!
+            let prompt = lang == "zh" ? (group ? "这个会话的主题是" : "这个 Hub 负责")
+                                      : (group ? "This chat is about " : "This Hub is for ")
+            draft.queryItems = [URLQueryItem(name: "prompt", value: prompt)]
+            guard let url = draft.url else { return nil }
+            self.url = url
+            language = lang
+            groupOnly = group
+        }
+    }
+
+    func openDesktop(newChat: NewChat? = nil, onOpen: @escaping () -> Void = {}) {
         guard let desktop = HubRuntime.desktop, HubRuntime.executable("node") != nil,
               HubRuntime.executable("codex-cli/bin/codex") != nil else {
             showNotice("没有找到兼容的 Codex 桌面端。")
             return
         }
+        guard newChatState != "saving" else { return }
         Task { @MainActor in
-            do {
-                _ = try await workspace.openApplication(at: desktop, configuration: .init())
-            } catch { showNotice("无法打开 Codex。"); return }
             if let old = legacy {
                 let alert = NSAlert()
                 alert.messageText = "切换到 Uranus 内置侧栏？"
@@ -149,7 +176,81 @@ final class SessionHubDock: NSObject, ObservableObject {
                 for _ in 0..<50 where !old.isTerminated { try? await Task.sleep(nanoseconds: 100_000_000) }
                 guard old.isTerminated else { showNotice("原侧栏尚未退出，未开启第二个侧栏。"); return }
             }
-            start()
+            do {
+                if let newChat {
+                    cancelNew()
+                    let opened = Date()
+                    let app = try await workspace.open([newChat.url], withApplicationAt: desktop, configuration: .init())
+                    start()
+                    if collapsed { switchTree() }
+                    watchDraft(newChat, pid: app.processIdentifier, opened: opened)
+                    onOpen()
+                } else {
+                    _ = try await workspace.openApplication(at: desktop, configuration: .init())
+                    start()
+                }
+            } catch { showNotice("无法打开 Codex。") }
+        }
+    }
+
+    private func setNewState(_ state: String) {
+        newChatState = state
+        tree?.evaluateJavaScript("window.newChatChanged?.()", completionHandler: nil)
+    }
+
+    func cancelNew() {
+        creation?.cancel()
+        creation = nil
+        setNewState("")
+    }
+
+    private func watchDraft(_ chat: NewChat, pid: pid_t, opened: Date) {
+        creation?.cancel()
+        setNewState("waiting")
+        let root = logs
+        creation = Task { @MainActor in
+            var reader = HubRouteReader(pid: pid, draft: HubDraft(opened: opened))
+            for _ in 0..<3600 {
+                let previous = reader
+                reader = await Task.detached(priority: .utility) {
+                    var next = previous
+                    next.poll(pid: pid, root: root, now: ProcessInfo.processInfo.systemUptime)
+                    return next
+                }.value
+                guard !Task.isCancelled else { return }
+                guard NSRunningApplication(processIdentifier: pid) != nil else { break }
+                switch reader.draft?.state {
+                case .waiting:
+                    // Unsupported Desktop versions may never emit a draft token.
+                    if reader.draft?.attached != true && Date().timeIntervalSince(opened) > 16 { break }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if Task.isCancelled { return }
+                    continue
+                case .saved(let id):
+                    setNewState("saving")
+                    let pipe = HubPipe.acquire()
+                    defer { pipe.release() }
+                    for _ in 0..<20 {
+                        guard !Task.isCancelled else { return }
+                        let result = await pipe.promoteNew(id, opened: opened, chat: chat)
+                        guard !Task.isCancelled else { return }
+                        if result == "created" {
+                            defaults.set(true, forKey: "hub.dismissedGuide")
+                            setNewState("")
+                            tree?.evaluateJavaScript("window.newHubCreated?.()", completionHandler: nil)
+                            return
+                        }
+                        if result != "waiting" { break }
+                        try? await Task.sleep(nanoseconds: 750_000_000)
+                    }
+                case .abandoned:
+                    setNewState("")
+                    return
+                case nil: break
+                }
+                break
+            }
+            if !Task.isCancelled { setNewState("manual") }
         }
     }
 
@@ -282,6 +383,7 @@ final class SessionHubDock: NSObject, ObservableObject {
     }
 
     func stop() {
+        cancelNew()
         enabled = false
         timer?.invalidate()
         timer = nil

@@ -12,13 +12,14 @@ import {
   desktopHub,
   DesktopError,
   forest,
+  listed,
   options,
   snapshot,
   writers,
 } from "./codex-tree.js";
-import { summaryService } from "./summary.mjs";
+import { summaryService, validId } from "./summary.mjs";
 import { manageSkill } from "./skill-manager.mjs";
-import { createHub } from "./session-hub.js";
+import { createHub, flatten } from "./session-hub.js";
 
 function localScope() {
   // Use the existing companion layout if present. Never execute configuration
@@ -158,6 +159,52 @@ process.stdout.on("error", () => {
   process.exit(0);
 });
 
+// Only the native watcher can request this after following a draft's
+// window and temporary token. Never select a thread by title or recency.
+async function promoteNew({ id, opened, groupOnly, language }) {
+  if (
+    !validId(id) ||
+    !Number.isSafeInteger(opened) ||
+    typeof groupOnly !== "boolean" ||
+    !["zh", "en"].includes(language)
+  )
+    throw new DesktopError("invalid");
+  const thread = await listed(api.request, id, false);
+  if (!thread) return "waiting";
+  if (
+    !Number.isFinite(thread.createdAt) ||
+    thread.createdAt < opened ||
+    thread.source?.subAgent ||
+    thread.parentThreadId ||
+    thread.forkedFromId
+  )
+    return "manual";
+  const { data } = await api.request("thread/items/list", {
+    threadId: id,
+    sortDirection: "asc",
+    limit: 1,
+  });
+  if (!data.length) return "waiting";
+  if (data[0].item?.type !== "userMessage") return "manual";
+  const before = await hub();
+  const lead = flatten(before.rows).find((row) => row.id === id);
+  if (!lead) return "waiting";
+  if (lead.agent || lead.parent || lead.creator) return "manual";
+  if (!lead.hub) {
+    const change = {
+      op: "setHub",
+      enabled: true,
+      id,
+      revision: before.revision,
+      groupOnly,
+      language,
+    };
+    const after = await hub(change);
+    notifications.change(change, before, after);
+  }
+  return "created";
+}
+
 async function dispatch({ method, action }) {
   if (method === "skill") {
     try {
@@ -194,9 +241,13 @@ async function dispatch({ method, action }) {
     if (!api || !hub) throw new DesktopError("stale");
     return summary(api.request, hub, method, action);
   }
-  if (method !== "tree" && method !== "archives")
+  if (!["tree", "archives", "promoteNew"].includes(method))
     throw new DesktopError("invalid");
-  if (action != null && (method !== "tree" || !allowed.has(action.op)))
+  if (
+    method !== "promoteNew" &&
+    action != null &&
+    (method !== "tree" || !allowed.has(action.op))
+  )
     throw new DesktopError("invalid");
   if (!api) {
     api = appServer({ experimentalApi: true });
@@ -210,6 +261,7 @@ async function dispatch({ method, action }) {
     );
     hub = desktopHub(local, api.request);
   }
+  if (method === "promoteNew") return promoteNew(action ?? {});
   if (method === "archives") return archivedIndex(api.request);
   const notify =
     action?.notifyHub === true &&

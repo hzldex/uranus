@@ -31,9 +31,9 @@ read.on("line", line => {
   require("node:fs").appendFileSync(process.env.HOME+"/queued",JSON.stringify(params)+"\\n");
   console.log(JSON.stringify({id,result:{queuedSubmission:{id:"test",clientUserMessageId:params.clientUserMessageId}}}));return;
  }
- if (!["initialize","thread/list","thread/turns/list","skills/list","thread/queue/list"].includes(method)) process.exit(2);
- const thread={id:"${id}",cwd:"/fixture",name:"<b>Example</b>",updatedAt:42,preview:"Do not forward"};
- const data=method==="thread/list" && !params.sourceKinds && !params.sectionId ? [thread] : [];
+ if (!["initialize","thread/list","thread/turns/list","thread/items/list","skills/list","thread/queue/list"].includes(method)) process.exit(2);
+ const thread={id:"${id}",cwd:"/fixture",name:"<b>Example</b>",updatedAt:42,createdAt:40,preview:"Do not forward"};
+ const data=method==="thread/items/list" ? [{item:{type:"userMessage",text:"Do not forward"}}] : method==="thread/list" && !params.sourceKinds && !params.sectionId ? [thread] : [];
  console.log(JSON.stringify({id,result:{data}}));
 });`,
     { mode: 0o700 },
@@ -76,20 +76,31 @@ read.on("line", line => {
       { method: "turn/start" },
       { method: "tree" },
       { method: "archives" },
+      {
+        method: "promoteNew",
+        action: { id, opened: 41, groupOnly: false, language: "en" },
+      },
+      {
+        method: "promoteNew",
+        action: { id, opened: 39, groupOnly: false, language: "en" },
+      },
+      { method: "tree" },
     ]
       .map((r) => JSON.stringify(r))
       .join("\n") + "\n";
-  const result = spawnSync(process.execPath, [join(folder, "bridge.mjs")], {
-    env: {
-      HOME: home,
-      CODEX_HOME: join(home, ".codex"),
-      SESSION_HUB_CODEX: cli,
-      PATH: process.env.PATH,
-    },
-    encoding: "utf8",
-    timeout: 20000,
-    input,
-  });
+  const run = (input) =>
+    spawnSync(process.execPath, [join(folder, "bridge.mjs")], {
+      env: {
+        HOME: home,
+        CODEX_HOME: join(home, ".codex"),
+        SESSION_HUB_CODEX: cli,
+        PATH: process.env.PATH,
+      },
+      encoding: "utf8",
+      timeout: 20000,
+      input,
+    });
+  const result = run(input);
   assert.equal(result.status, 0, result.stderr);
   const messages = result.stdout
     .trim()
@@ -101,11 +112,49 @@ read.on("line", line => {
   assert.equal(messages[3].error, "invalid");
   assert.equal(messages[4].value.rows[0].hub, true);
   assert.equal(messages[5].value[0].archived, true);
+  assert.equal(messages[6].value, "manual");
+  assert.equal(messages[7].value, "created");
+  assert.equal(messages[8].value.revision, 1);
   assert.doesNotMatch(result.stdout, /Do not forward/);
   const message = JSON.parse(readFileSync(join(home, "queued"), "utf8"));
   assert.equal(message.threadId, id);
   assert.ok(message.input[0].text.startsWith("Initialize Hub"));
   assert.doesNotMatch(message.input[0].text, /Do not forward|Example/);
+  for (const groupOnly of [true, false]) {
+    const promote = {
+      method: "promoteNew",
+      action: { id, opened: 39, language: "zh", groupOnly },
+    };
+    const replay = run(
+      [
+        {
+          method: "tree",
+          action: {
+            op: "setHub",
+            id,
+            enabled: false,
+            revision: groupOnly ? 1 : 3,
+          },
+        },
+        promote,
+        promote,
+        { method: "tree" },
+      ]
+        .map((item) => JSON.stringify(item))
+        .join("\n") + "\n",
+    );
+    assert.equal(replay.status, 0, replay.stderr);
+    const replies = replay.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(replies[1].value, "created");
+    assert.equal(replies[2].value, "created");
+    assert.equal(replies[3].value.rows[0].hub, true);
+    assert.equal(!!replies[3].value.rows[0].quietHub, groupOnly);
+    const queue = readFileSync(join(home, "queued"), "utf8").trim().split("\n");
+    assert.equal(queue.length, groupOnly ? 1 : 2);
+  }
 });
 test("embedded page parses and needs no network access", () => {
   const page = readFileSync(join(folder, "tree.html"), "utf8");

@@ -48,6 +48,45 @@ struct HubSidebarPreferences: Equatable {
     }
 }
 
+// A new Desktop chat keeps its temporary conversation token when the first
+// message resolves to a saved local UUID. Never guess from list recency.
+struct HubDraft {
+    enum State: Equatable { case waiting, saved(String), abandoned }
+    private(set) var state: State = .waiting
+    private var token: UUID?
+    var attached: Bool { token != nil }
+    private var window: String?
+    let start: String
+    let deadline: String
+
+    init(opened: Date) {
+        let format = ISO8601DateFormatter()
+        format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        start = format.string(from: opened)
+        deadline = format.string(from: opened.addingTimeInterval(15))
+    }
+
+    mutating func observe(_ text: String, path: String, selected: String?, window: String) {
+        let stamp = String(text.prefix(24))
+        guard state == .waiting, stamp >= start, self.window == nil || self.window == window else { return }
+        let prefix = " conversationId=client-new-thread:"
+        let id = text.range(of: prefix).flatMap {
+            UUID(uuidString: String(text[$0.upperBound...].prefix(while: { $0 != " " })))
+        }
+        if token == nil {
+            guard stamp <= deadline, path == "/", let id else { return }
+            self.window = window
+            token = id
+            return
+        }
+        guard let id, id == token else { state = .abandoned; return }
+        if let selected { state = .saved(selected) }
+        else if path != "/" && path.lowercased() != "/local/client-new-thread:" + id.uuidString.lowercased() {
+            state = .abandoned
+        }
+    }
+}
+
 /// Only the Desktop route event determines selection. No log contents are
 /// persisted or passed into the web view, only a validated local UUID.
 struct HubRouteReader {
@@ -58,8 +97,15 @@ struct HubRouteReader {
     private(set) var selected: String?
     private(set) var inSettings = false
     private var pid: pid_t?
+    private(set) var draft: HubDraft?
+
+    init(pid: pid_t? = nil, draft: HubDraft? = nil) {
+        self.pid = pid
+        self.draft = draft
+    }
+
     private static let route = try! NSRegularExpression(
-        pattern: #"^\d{4}-\d\d-\d\dT[0-9:.]+Z info \[electron-message-handler\] IAB_LIFECYCLE received browser sidebar owner sync [^\r\n]*? ownerRoutePath=([^ \r\n]+) windowId=\d+\s*$"#)
+        pattern: #"^\d{4}-\d\d-\d\dT[0-9:.]+Z info \[electron-message-handler\] IAB_LIFECYCLE received browser sidebar owner sync [^\r\n]*? ownerRoutePath=([^ \r\n]+) windowId=(\d+)\s*$"#)
 
     mutating func poll(pid: pid_t, root: URL, now: TimeInterval) {
         if self.pid != pid { self = Self(); self.pid = pid }
@@ -101,7 +147,10 @@ struct HubRouteReader {
             }
             let complete = remainder[..<last]
             remainder = Data(remainder[(last+1)...].suffix(2048))
-            for line in complete.split(separator: 10).reversed() where line.count < 4096 {
+            let lines = complete.split(separator: 10)
+            for i in lines.indices {
+                let line = lines[draft == nil ? lines.count - 1 - i : i]
+                guard line.count < 4096 else { continue }
                 let text = String(decoding: line, as: UTF8.self)
                 guard text.contains("ownerRoutePath="),
                       let match = Self.route.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
@@ -110,7 +159,9 @@ struct HubRouteReader {
                 inSettings = path.first == "settings"
                 selected = path.count == 2 && path[0] == "local"
                     ? UUID(uuidString: String(path[1]))?.uuidString.lowercased() : nil
-                return
+                guard draft != nil, let window = Range(match.range(at: 2), in: text) else { return }
+                let cleanPath = text[range].prefix(while: { $0 != "?" && $0 != "#" })
+                draft?.observe(text, path: String(cleanPath), selected: selected, window: String(text[window]))
             }
         } catch { nextScan = 0 }
     }

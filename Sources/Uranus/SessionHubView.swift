@@ -97,6 +97,24 @@ final class HubPipe: @unchecked Sendable {
         }
     }
 
+    // Private to the native draft watcher, never part of the WebKit RPC allowlist.
+    @MainActor func promoteNew(_ id: String, opened: Date, chat: SessionHubDock.NewChat) async -> String? {
+        let action: [String: Any] = ["id": id, "opened": Int(opened.timeIntervalSince1970),
+                                     "language": chat.language, "groupOnly": chat.groupOnly]
+        guard let data = try? JSONSerialization.data(withJSONObject: ["method": "promoteNew", "action": action])
+        else { return nil }
+        return await withCheckedContinuation { continuation in
+            send(data) { result, _ in
+                guard let json = result as? String,
+                      let body = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String:Any] else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                continuation.resume(returning: body["value"] as? String)
+            }
+        }
+    }
+
     func send(_ request: Data, reply: @escaping (Any?, String?) -> Void) {
         queue.async {
             do {
@@ -146,11 +164,10 @@ struct HubWebView: NSViewRepresentable {
         private func context(_ command: String, reply: @escaping (Any?, String?) -> Void) {
             let defaults = UserDefaults.standard
             if command == "dismissGuide" { defaults.set(true, forKey: "hub.dismissedGuide") }
-            if command == "finishNew" { defaults.removeObject(forKey: "hub.pendingNew") }
+            if command == "finishNew" { SessionHubDock.shared.cancelNew() }
             let user = FileManager.default.homeDirectoryForCurrentUser
             let logs = user.appendingPathComponent("Library/Logs/com.openai.codex")
             let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").first?.processIdentifier
-            let pending = defaults.double(forKey: "hub.pendingNew")
             let dismissed = defaults.bool(forKey: "hub.dismissedGuide")
             let previous = route
             Task { @MainActor in
@@ -163,7 +180,7 @@ struct HubWebView: NSViewRepresentable {
                 let value: [String:Any] = [
                     "current": pid == nil ? "" : (reader.selected ?? ""),
                     "dismissed": dismissed,
-                    "pending": pending > Date().timeIntervalSince1970 - 1800
+                    "pending": SessionHubDock.shared.newChatState
                 ]
                 guard let json = try? JSONSerialization.data(withJSONObject: ["value":value]) else {
                     reply(nil, "Context unavailable")
@@ -248,17 +265,8 @@ struct HubWebView: NSViewRepresentable {
                 return
             }
             if action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,
-               let url = action.request.url, url.absoluteString == "codex://threads/new", let desktop = HubRuntime.desktop {
-                NSWorkspace.shared.open([url], withApplicationAt: desktop, configuration: .init()) { [weak self] app, _ in
-                    DispatchQueue.main.async {
-                        if app != nil {
-                            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "hub.pendingNew")
-                            self?.onOpen()
-                        } else {
-                            webView.evaluateJavaScript("window.newChatFailed?.()",completionHandler:nil)
-                        }
-                    }
-                }
+               let url = action.request.url, let chat = SessionHubDock.NewChat(url) {
+                SessionHubDock.shared.openDesktop(newChat: chat, onOpen: onOpen)
                 return
             }
             guard action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,

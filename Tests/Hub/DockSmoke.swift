@@ -79,7 +79,36 @@ struct DockSmoke {
             precondition(reader.inSettings == hidden)
         }
         precondition(reader.selected == id)
+        let draft = "client-new-thread:" + UUID().uuidString.lowercased()
+        func event(_ token: String, _ path: String, _ window: Int = 1) -> String {
+            prefix.replacingOccurrences(of: " ownerRoutePath=", with: " conversationId=\(token) originWebContentsId=1 ownerRoutePath=")
+                + path + " windowId=\(window)\n"
+        }
+        let opened = ISO8601DateFormatter().date(from: "2026-12-17T12:00:00Z")!
+        let sent = event(draft, "/local/" + draft) + event(draft, "/local/" + id)
+        let other = event(id, "/local/" + id)
+        for (events, expected) in [
+            (event(draft, "/") + event(id, "/local/" + id, 2) + sent + other, HubDraft.State.saved(id)),
+            (event(draft, "/") + other + sent, .abandoned),
+            (event(draft, "/") + event("client-new-thread:" + UUID().uuidString, "/") + sent, .abandoned),
+            (event(draft, "/") + event(draft, "/settings") + sent, .abandoned),
+            (event(draft, "/").replacingOccurrences(of: "12:00:00", with: "11:59:59") + sent, .waiting),
+            (sent, .waiting),
+        ] {
+            try handle.truncate(atOffset: 0)
+            try handle.write(contentsOf: Data(events.utf8))
+            var watcher = HubRouteReader(pid: 300, draft: HubDraft(opened: opened))
+            watcher.poll(pid: 300, root: root, now: 5)
+            precondition(watcher.draft?.state == expected)
+        }
         try handle.close()
+
+        let chat = SessionHubDock.NewChat(URL(string: "sessionhub://new/init/zh")!)!
+        let components = URLComponents(url: chat.url, resolvingAgainstBaseURL: false)!
+        precondition(!chat.groupOnly && components.host == "threads" && components.path == "/new")
+        precondition(components.queryItems == [URLQueryItem(name: "prompt", value: "这个 Hub 负责")])
+        precondition(SessionHubDock.NewChat(URL(string: "sessionhub://new/group/en")!)!.groupOnly)
+        precondition(SessionHubDock.NewChat(URL(string: "sessionhub://new/init/zh?send=1")!) == nil)
 
         var db: OpaquePointer?
         precondition(sqlite3_open(root.appendingPathComponent(".codex-global-state.sqlite").path, &db) == SQLITE_OK)

@@ -485,7 +485,7 @@ export async function archivedIndex(request) {
 const PINNED = "01984de2-8f74-7c91-a3b2-5c5e937cf318";
 export class DesktopError extends Error {}
 
-async function listed(request, id, archived) {
+export async function listed(request, id, archived) {
   const page = await request("thread/list", {
     includedThreadIds: [id],
     currentAccountOnly: true,
