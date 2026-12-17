@@ -1,4 +1,7 @@
 // JSON lines over the app's private pipes. No HTTP endpoint or arbitrary RPC.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { hubNotifications } from "./notifications.mjs";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -95,6 +98,53 @@ const allowed = new Set([
 const scope = localScope();
 const summary = summaryService();
 let api, hub;
+// A scheduled notification and a UI action must never share an in-flight
+// JSON-RPC reader. Serialize both on the same pipe across the two views.
+let tail = Promise.resolve();
+function serial(job) {
+  const result = tail.then(job);
+  tail = result.catch(() => {});
+  return result;
+}
+const notifications = hubNotifications({
+  dir: join(
+    process.env.CODEX_HOME || homedir() + "/.codex",
+    "session-hub",
+    "notifications",
+  ),
+  readTree: () => hub(),
+  request: (method, params) => api.request(method, params),
+  wake: async (id) => {
+    const desktop = [
+      "/Applications/ChatGPT.app",
+      "/Applications/Codex.app",
+    ].find(
+      (path) =>
+        process.env.SESSION_HUB_CODEX ===
+        path + "/Contents/Resources/codex-cli/bin/codex",
+    );
+    if (!desktop) throw Error("Unsupported Desktop");
+    await promisify(execFile)(
+      "/usr/bin/open",
+      ["-g", "-a", desktop, "codex://threads/wake/" + id],
+      { timeout: 8000 },
+    );
+  },
+  hasSkill: async () => {
+    try {
+      const list = await api.request("skills/list", {
+        cwds: [homedir()],
+        forceReload: true,
+      });
+      return list.data.some((d) =>
+        d.skills?.some((s) => s.name === "hub" && s.enabled),
+      );
+    } catch {
+      return false;
+    }
+  },
+  schedule: (job, delay) => setTimeout(() => serial(job), delay).unref(),
+});
 const stop = () => {
   api?.close();
   api = hub = undefined;
@@ -131,6 +181,15 @@ async function dispatch({ method, action }) {
       throw new DesktopError("skill-unavailable");
     }
   }
+  if (method === "hubStatus") return notifications.status(action?.id);
+  if (method === "holdInit") {
+    notifications.hold(action?.id, action?.open === true);
+    return {};
+  }
+  if (method === "reinitialize") {
+    if (!api || !hub) throw new DesktopError("stale");
+    return notifications.reinitialize(action?.id, action?.language);
+  }
   if (method === "summarize" || method === "summaryStatus") {
     if (!api || !hub) throw new DesktopError("stale");
     return summary(api.request, hub, method, action);
@@ -152,7 +211,12 @@ async function dispatch({ method, action }) {
     hub = desktopHub(local, api.request);
   }
   if (method === "archives") return archivedIndex(api.request);
+  const notify =
+    action?.notifyHub === true &&
+    ["setHub", "addChildren", "bind", "reset"].includes(action.op);
+  const before = notify ? await hub() : null;
   const view = await hub(action ?? undefined);
+  if (notify) notifications.change(action, before, view);
   await labelProjects(view);
   return view;
 }
@@ -160,7 +224,7 @@ try {
   for await (const line of createInterface({ input: process.stdin })) {
     try {
       if (Buffer.byteLength(line) > 65536) throw new DesktopError("invalid");
-      const value = await dispatch(JSON.parse(line));
+      const value = await serial(() => dispatch(JSON.parse(line)));
       process.stdout.write(JSON.stringify({ value }) + "\n");
     } catch (error) {
       if (!(error instanceof DesktopError)) stop();
@@ -172,5 +236,6 @@ try {
     }
   }
 } finally {
+  await serial(() => notifications.flush());
   stop();
 }

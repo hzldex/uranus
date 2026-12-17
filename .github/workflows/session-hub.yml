@@ -48,7 +48,7 @@ jobs:
             test "$(plutil -extract "$key" raw "$plist")" = Uranus
           done
           test "$(plutil -extract CFBundleIdentifier raw "$plist")" = com.uranus.launcher
-          for resource in tree.html codex-tree.js session-hub.js package.json bridge.mjs summary.mjs skill-manager.mjs Skill/hub/SKILL.md Skill/hub/agents/openai.yaml Skill/hub/scripts/hub.mjs; do
+          for resource in tree.html codex-tree.js session-hub.js package.json bridge.mjs summary.mjs notifications.mjs skill-manager.mjs Skill/hub/SKILL.md Skill/hub/agents/openai.yaml Skill/hub/scripts/hub.mjs; do
             test -s "$app/Contents/Resources/SessionHub/$resource"
           done
           lipo "$app/Contents/MacOS/Uranus" -verify_arch arm64

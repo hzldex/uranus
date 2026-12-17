@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DesktopError } from "./codex-tree.js";
 
-const validId = (id) =>
+export const validId = (id) =>
   typeof id === "string" &&
   /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/.test(id);
 export function summaryText(ids, language) {
@@ -27,7 +27,11 @@ export async function enqueueSummary(request, lead, ids, language) {
   )
     throw new DesktopError("stale");
   const text = summaryText(ids, language);
-  const threadId = lead.id;
+  return enqueueText(request, lead.id, text);
+}
+
+export async function enqueueText(request, threadId, text) {
+  if (!validId(threadId)) throw new DesktopError("invalid");
   let list;
   try {
     list = await request("thread/queue/list", { threadId, limit: 1 });
@@ -101,7 +105,11 @@ function find(rows, id) {
     if (child) return child;
   }
 }
-async function summaryStatus(request, { threadId, clientUserMessageId }) {
+export async function summaryStatus(
+  request,
+  { threadId, clientUserMessageId },
+  acknowledgement,
+) {
   if (!clientUserMessageId) return { state: "unknown" };
   try {
     const { data } = await request("thread/queue/list", {
@@ -135,12 +143,11 @@ async function summaryStatus(request, { threadId, clientUserMessageId }) {
       if (turn.status === "failed") return { state: "failed" };
       if (turn.status === "completed") {
         const last = await list("desc");
-        return {
-          state:
-            last?.type === "agentMessage" && last.phase === "final_answer"
-              ? "replied"
-              : "ended",
-        };
+        if (last?.type !== "agentMessage" || last.phase !== "final_answer")
+          return { state: "ended" };
+        if (acknowledgement && !last.text?.trim().startsWith(acknowledgement))
+          return { state: "unverified" };
+        return { state: "replied" };
       }
       // A separate reader may see a live Desktop turn as interrupted.
       return { state: "received" };

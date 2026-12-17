@@ -27,7 +27,11 @@ const read = require("node:readline").createInterface({input:process.stdin});
 read.on("line", line => {
  const {id,method,params}=JSON.parse(line);
  if (id===undefined) return;
- if (!["initialize","thread/list","thread/turns/list"].includes(method)) process.exit(2);
+ if (method==="thread/queue/add"){
+  require("node:fs").appendFileSync(process.env.HOME+"/queued",JSON.stringify(params)+"\\n");
+  console.log(JSON.stringify({id,result:{queuedSubmission:{id:"test",clientUserMessageId:params.clientUserMessageId}}}));return;
+ }
+ if (!["initialize","thread/list","thread/turns/list","skills/list","thread/queue/list"].includes(method)) process.exit(2);
  const thread={id:"${id}",cwd:"/fixture",name:"<b>Example</b>",updatedAt:42,preview:"Do not forward"};
  const data=method==="thread/list" && !params.sourceKinds && !params.sectionId ? [thread] : [];
  console.log(JSON.stringify({id,result:{data}}));
@@ -56,7 +60,14 @@ read.on("line", line => {
       { method: "tree" },
       {
         method: "tree",
-        action: { op: "setHub", id, enabled: true, revision: 0 },
+        action: {
+          op: "setHub",
+          id,
+          enabled: true,
+          revision: 0,
+          notifyHub: true,
+          language: "en",
+        },
       },
       {
         method: "tree",
@@ -91,6 +102,10 @@ read.on("line", line => {
   assert.equal(messages[4].value.rows[0].hub, true);
   assert.equal(messages[5].value[0].archived, true);
   assert.doesNotMatch(result.stdout, /Do not forward/);
+  const message = JSON.parse(readFileSync(join(home, "queued"), "utf8"));
+  assert.equal(message.threadId, id);
+  assert.ok(message.input[0].text.startsWith("Initialize Hub"));
+  assert.doesNotMatch(message.input[0].text, /Do not forward|Example/);
 });
 test("embedded page parses and needs no network access", () => {
   const page = readFileSync(join(folder, "tree.html"), "utf8");

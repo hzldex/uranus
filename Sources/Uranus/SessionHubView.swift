@@ -85,7 +85,15 @@ final class HubPipe: @unchecked Sendable {
     func close() {
         queue.async {
             self.closed = true
-            self.stop()
+            // EOF lets the bridge flush pending membership changes after the
+            // last view closes. A timeout still bounds a stalled worker.
+            try? self.input?.close()
+            self.input = nil
+            if let child = self.child {
+                DispatchQueue.global().asyncAfter(deadline: .now() + 30) {
+                    if child.isRunning { child.terminate() }
+                }
+            }
         }
     }
 
@@ -178,7 +186,7 @@ struct HubWebView: NSViewRepresentable {
             guard message.frameInfo.isMainFrame, message.name == "sessionHub",
                   let body = message.body as? [String: Any],
                   let method = body["method"] as? String,
-                  ["tree", "archives", "context", "dismissGuide", "finishNew", "skill", "copyPrompt", "summarize", "summaryStatus"].contains(method),
+                  ["tree", "archives", "context", "dismissGuide", "finishNew", "skill", "copyPrompt", "summarize", "summaryStatus", "hubStatus", "holdInit", "reinitialize"].contains(method),
                   let data = try? JSONSerialization.data(withJSONObject: body),
                   data.count <= 65536 else {
                 replyHandler(nil, "Invalid Hub request")

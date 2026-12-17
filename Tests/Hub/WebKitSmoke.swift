@@ -22,6 +22,12 @@ final class Fixture: NSObject, WKScriptMessageHandlerWithReply {
             if data["action"] as? String == "install" { installed = true }
             let state = installed ? "current" : "absent"
             replyHandler(#"{"value":{"state":"\#(state)","version":"1.0.0"}}"#,nil)
+        case "hubStatus":
+            replyHandler(#"{"value":{"state":"replied","kind":"init","skill":true}}"#,nil)
+        case "reinitialize":
+            replyHandler(#"{"value":{"state":"replied","kind":"reinit","skill":true}}"#,nil)
+        case "holdInit":
+            replyHandler(#"{"value":{}}"#,nil)
         case "summarize":
             replyHandler(#"{"value":{"state":"queued"}}"#, nil)
         case "summaryStatus":
@@ -30,6 +36,7 @@ final class Fixture: NSObject, WKScriptMessageHandlerWithReply {
             replyHandler(#"{"value":true}"#,nil)
         case "tree":
             if let action = data["action"] as? [String:Any], action["op"] as? String == "setHub" {
+                precondition(action["notifyHub"] as? Bool == true && action["groupOnly"] as? Bool == false)
                 enabled = true
             }
             replyHandler(#"{"value":{"revision":0,"pins":["lead"],"rows":[{"id":"lead","title":"Lead <b>text</b>","projectName":"Fixture","folder":"local","hub":\#(enabled),"status":"completed","children":[{"id":"worker","parent":"lead","title":"Child","folder":"local","agent":true,"status":"completed","children":[]}]}]}}"#, nil)
@@ -73,6 +80,7 @@ struct WebKitSmoke {
         try await expect("$('guide').click(); $('flow').open")
         try await expect("document.querySelectorAll('.guide-steps li').length === 3 && $('guide-create').textContent === t('Create a Hub','创建 Hub')")
         try await expect("$('guide-create').click(); $('new-chat').href === 'codex://threads/new'")
+        try await expect("$('auto-init').checked")
         try await until("!$('use-current').disabled")
         try await expect("$('use-current').textContent === t('Convert “Lead <b>text</b>” to a Hub','将「Lead <b>text</b>」转换为 Hub') && !$('use-current').children.length")
         try await expect("$('choose-existing').click(); $('editor').open && $('choices').childElementCount === 1")
@@ -80,6 +88,9 @@ struct WebKitSmoke {
         try await until("!$('use-current').disabled")
         try await expect("$('use-current').click(); true")
         try await until("!!$('open-lead') && !!$('add-existing') && !!$('enable-skill')")
+        try await until("!!$('reinitialize') && !$('reinitialize').disabled && $('hub-sync').textContent === t('Hub ready','Hub 已就绪')")
+        try await expect("$('reinitialize').click(); $('reinitialize').disabled")
+        try await until("!$('reinitialize').disabled")
         try await expect("$('add-existing').firstChild.textContent === t('Add child chats','添加子会话')")
         try await expect("$('add-existing').click(); $('editor').open && $('edit-title').textContent === t('Add child chats','添加子会话') && $('description').textContent.includes('Lead <b>text</b>')")
         try await expect("$('editor').close(); $('new-hub').click(); true")

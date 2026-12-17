@@ -25,6 +25,7 @@ export function layout(base, state, forest) {
         ...r,
         creator: r.parent,
         hub: state.hubs?.includes(r.id) ?? false,
+        ...(state.quietHubs?.includes(r.id) ? { quietHub: true } : {}),
         manual,
         folded: state.folded.includes(r.id),
         parent: active.has(target) ? target : null,
@@ -78,7 +79,12 @@ export function change(state, base, action) {
     } else if (op === "setHub") {
       if (typeof action.enabled !== "boolean") throw Error("Invalid Hub");
       next.hubs = (next.hubs || []).filter((x) => x !== id);
-      if (action.enabled) next.hubs.push(id);
+      if (next.quietHubs)
+        next.quietHubs = next.quietHubs.filter((x) => x !== id);
+      if (action.enabled) {
+        next.hubs.push(id);
+        if (action.groupOnly === true) (next.quietHubs ??= []).push(id);
+      }
     } else if (op === "addChildren") {
       // Only attach independent roots. An existing relationship can still be
       // changed explicitly through the single-chat grouping action.

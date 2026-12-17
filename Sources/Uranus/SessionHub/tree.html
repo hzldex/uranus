@@ -830,6 +830,29 @@
     .option small {
       margin-top: 3px;
     }
+    .init-preference {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+      line-height: 1.5;
+      color: var(--muted);
+      margin: 8px 0;
+      font-size: 12px;
+    }
+    .init-preference input {
+      width: auto;
+      flex: none;
+      margin: 3px 0 0;
+    }
+    #flow .hub-sync {
+      color: var(--accent);
+      background: var(--tint);
+      padding: 8px 10px;
+      border-radius: 8px;
+    }
+    #reinitialize {
+      margin-top: 5px;
+    }
     .summary-action {
       background: var(--tint);
       color: var(--accent);
@@ -1147,7 +1170,12 @@
       }
       busy = true;
       try {
-        const next = await request({ ...action, revision });
+        const next = await request({
+          ...action,
+          revision,
+          notifyHub: true,
+          language: zh ? "zh" : "en",
+        });
         if (
           ["bind", "reset", "remove", "add", "addChildren", "setHub"].includes(
             action.op,
@@ -1173,6 +1201,19 @@
         notice("");
         if (action.op === "setHub" && action.enabled)
           hubReady(flatten(rows).find((r) => r.id === action.id));
+        if (["bind", "reset"].includes(action.op)) {
+          const all = flatten(rows);
+          const parent = all.find(
+            (r) => r.id === all.find((c) => c.id === action.id)?.parent,
+          );
+          if (parent?.hub && !parent.quietHub)
+            notice(
+              t(
+                "Grouped. Changes are combined for the main chat.",
+                "已分组，新增成员将合并通知主会话。",
+              ),
+            );
+        }
         if (action.op === "addChildren") {
           const lead = flatten(rows).find((r) => r.id === action.id);
           if (lead) collaboration(lead, action.ids);
@@ -1428,11 +1469,134 @@
         await request(null, "finishNew");
       } catch {}
     }
-    function hubReady(r) {
+    function syncPanel(lead, restart = false) {
+      const status = element(
+        "p",
+        "hub-sync",
+        t("Checking status…", "正在检查同步状态…"),
+      );
+      status.id = "hub-sync";
+      status.setAttribute("role", "status");
+      flow.append(status);
+      const retry = actionButton(
+        "reinitialize",
+        t("Reinitialize Hub", "重新初始化主会话"),
+        () => poll(true),
+        "quiet",
+      );
+      retry.title = t(
+        "Send a single setup request to the main chat",
+        "向主会话发送一次初始化请求",
+      );
+      retry.disabled = true;
+      const pending = ["merging", "queued", "received"];
+      let generation = 0;
+      async function poll(send = false) {
+        const current = ++generation;
+        retry.disabled = true;
+        if (send)
+          status.textContent = t("Requesting setup…", "正在请求初始化…");
+        const until = Date.now() + 120000;
+        do {
+          let receipt;
+          try {
+            receipt = await request(
+              { id: lead.id, language: zh ? "zh" : "en" },
+              send ? "reinitialize" : "hubStatus",
+            );
+          } catch {
+            receipt = { state: "unknown" };
+          }
+          send = false;
+          if (!flow.open || !status.isConnected || current !== generation)
+            return;
+          const { state, kind, skill } = receipt;
+          const member = kind === "members";
+          const labels = {
+            none: lead.quietHub
+              ? t(
+                  "Grouping only. Automatic updates are off.",
+                  "仅分组，已关闭自动通知。",
+                )
+              : t(
+                  "Reinitialize to sync existing chats.",
+                  "可重新初始化，让主会话了解已有分工。",
+                ),
+            merging: member
+              ? t(
+                  "Combining changes into one update…",
+                  "正在合并本次新增的子会话…",
+                )
+              : t(
+                  "Preparing setup. Add chats now to include them.",
+                  "正在准备初始化，现在添加子会话会合并发送。",
+                ),
+            queued: t("Queued for the main chat…", "已排队，等待主会话接收…"),
+            received: member
+              ? t("Updating assignments…", "主会话已收到，正在同步分工…")
+              : t("Initializing the main chat…", "主会话已收到，正在初始化…"),
+            replied: member
+              ? t("Assignments synced", "分工已同步")
+              : t("Hub ready", "Hub 已就绪"),
+            blocked: t(
+              "Another message is queued. Reinitialize once it finishes.",
+              "主会话还有排队消息。本次未发送，稍后可重新初始化。",
+            ),
+            unsupported: t(
+              "The installed Codex cannot queue messages. Open the main chat to set up manually.",
+              "当前 Codex 暂不支持消息队列，请在主会话中手动初始化。",
+            ),
+            unverified: t(
+              "Main chat replied. Check its response for details.",
+              "主会话已回复，请打开查看是否完成同步。",
+            ),
+            failed: t(
+              "Sync failed. Your grouping was saved.",
+              "分组已保存，同步失败。",
+            ),
+            ended: t(
+              "Turn ended. Check the main chat.",
+              "本轮已结束，请查看主会话。",
+            ),
+            wakeFailed: t(
+              "Queued. Open the main chat to continue.",
+              "已排队，请打开主会话继续。",
+            ),
+          };
+          status.textContent =
+            labels[state] ||
+            t(
+              "Delivery uncertain. Check the main chat before retrying.",
+              "暂时无法确认送达，请先查看主会话再重试。",
+            );
+          if (state === "replied" && !member && skill === false)
+            status.textContent += t(
+              " Basic setup only. Install $hub for ongoing coordination.",
+              " 已使用基础规则，安装 $hub 可持续管理分工。",
+            );
+          if (!pending.includes(state) || Date.now() > until) {
+            retry.disabled = ["queued", "received", "wakeFailed"].includes(
+              state,
+            );
+            if (pending.includes(state))
+              status.textContent = t(
+                "Open the main chat to follow progress.",
+                "请打开主会话查看进度。",
+              );
+            return;
+          }
+          await new Promise((resolve) => setTimeout(resolve, 1600));
+        } while (flow.open && status.isConnected && current === generation);
+      }
+      poll(restart);
+      return retry;
+    }
+    function hubReady(r, restart = false) {
       if (!r) return;
       dismissGuide();
       if (context.pending) finishNew();
-      step(t("Hub ready", "Hub 已就绪"), r.title);
+      step(t("Manage Hub", "管理 Hub"), r.title);
+      const retry = syncPanel(r, restart);
       linkTo(
         "open-lead",
         t("Open main chat", "打开主会话"),
@@ -1461,6 +1625,7 @@
         ),
         () => skillPage(r),
       );
+      flow.append(retry);
     }
     function summaryAction(lead, targets) {
       const ids = targets.map((child) => child.id);
@@ -1606,6 +1771,7 @@
         hubReady(lead);
         return;
       }
+      const retry = syncPanel(lead);
       summaryAction(lead, targets);
       linkTo(
         "return-lead",
@@ -1621,14 +1787,15 @@
         ),
         () => skillPage(lead, "status", targets),
       );
+      flow.append(retry);
     }
-    function makeHub(r) {
+    function makeHub(r, groupOnly = false) {
       if (r.hub) {
         hubReady(r);
         return;
       }
       flow.close();
-      save({ op: "setHub", id: r.id, enabled: true });
+      save({ op: "setHub", id: r.id, enabled: true, groupOnly });
     }
     async function createFlow() {
       step(
@@ -1638,6 +1805,19 @@
           "选一条主会话就能开始，子会话可以以后再加。",
         ),
       );
+      const preference = element("label", "init-preference");
+      const initialize = element("input", "");
+      initialize.type = "checkbox";
+      initialize.id = "auto-init";
+      initialize.checked = true;
+      preference.append(
+        initialize,
+        t(
+          "Initialize the main chat on creation (one turn). Uncheck for grouping only.",
+          "创建时自动初始化主会话，消耗一次模型调用。取消勾选则只分组。",
+        ),
+      );
+      flow.append(preference);
       const newLink = linkTo(
         "new-chat",
         t("New main chat", "新建主会话"),
@@ -1666,7 +1846,7 @@
         t("Search your local history", "从本机历史记录搜索"),
         () => {
           flow.close();
-          pickChats();
+          pickChats(null, !initialize.checked);
         },
       );
       let info;
@@ -1688,7 +1868,7 @@
         ? t(`Manage Hub “${r.title}”`, `管理 Hub「${r.title}」`)
         : t(`Convert “${r.title}” to a Hub`, `将「${r.title}」转换为 Hub`);
       current.disabled = false;
-      current.onclick = () => makeHub(r);
+      current.onclick = () => makeHub(r, !initialize.checked);
     }
     window.newChatFailed = () =>
       notice(
@@ -1967,7 +2147,7 @@
       );
     }
 
-    function pickChats(parent = null) {
+    function pickChats(parent = null, groupOnly = false) {
       const dialog = $("editor"),
         filter = $("filter-chats"),
         choices = $("choices");
@@ -2016,6 +2196,21 @@
           t("Add", "添加") + (ids.size ? " (" + ids.size + ")" : "");
       }
       if (parent) {
+        if (parent.hub && !parent.quietHub) {
+          $("description").textContent += t(
+            " The main chat receives one update for this batch.",
+            " 本批只通知主会话一次。",
+          );
+          request({ id: parent.id, open: true }, "holdInit").catch(() => {});
+          dialog.addEventListener(
+            "close",
+            () =>
+              request({ id: parent.id, open: false }, "holdInit").catch(
+                () => {},
+              ),
+            { once: true },
+          );
+        }
         count();
         submit.onclick = () => {
           dialog.close();
@@ -2057,7 +2252,7 @@
           } else
             row.onclick = () => {
               dialog.close();
-              makeHub(r);
+              makeHub(r, groupOnly);
             };
           row.append(title);
           choices.append(row);
@@ -2313,9 +2508,18 @@
             button(
               r.hub
                 ? t("Remove Hub label", "取消 Hub 标记")
-                : t("Make Hub", "设为 Hub"),
+                : t("Make Hub and initialize", "设为 Hub 并初始化"),
               () => save({ op: "setHub", id: r.id, enabled: !r.hub }),
             );
+            if (r.hub) {
+              button(t("Reinitialize Hub", "重新初始化主会话"), () =>
+                hubReady(r, true),
+              );
+              $("description").textContent = t(
+                "Reinitializing sends one request to this chat.",
+                "重新初始化会向本会话发送一次请求。",
+              );
+            }
             button(t("Add child chats…", "添加子会话…"), () => pickChats(r));
             if (r.hub && r.children.some((child) => !child.agent))
               button(t("Work with child chats", "多会话协作"), () =>
@@ -2329,8 +2533,8 @@
           return;
         }
         $("description").textContent = t(
-          "Parent session · changes this view only",
-          "上级会话 · 仅调整这里的分组",
+          "Choosing an active Hub also notifies that chat.",
+          "选中启用协作的 Hub 后，会通知该主会话。",
         );
         select.setAttribute("aria-label", t("Parent session", "上级会话"));
         select.replaceChildren(
