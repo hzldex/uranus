@@ -1166,6 +1166,10 @@
         notice("");
         if (action.op === "setHub" && action.enabled)
           hubReady(flatten(rows).find((r) => r.id === action.id));
+        if (action.op === "addChildren") {
+          const lead = flatten(rows).find((r) => r.id === action.id);
+          if (lead) collaboration(lead, action.ids);
+        }
         if (action.op === "archive") {
           notice(t("Archived in Codex", "已归档到 Codex"));
         } else if (action.op === "restore") {
@@ -1446,7 +1450,70 @@
           "Use $hub to assign tasks to child chats and track their progress.",
           "用 $hub 给子会话分派任务、查看进度。",
         ),
-        () => skillPage(r),
+        () =>
+          r.children.some((child) => !child.agent)
+            ? collaboration(r)
+            : skillPage(r),
+      );
+    }
+    async function collaboration(lead, added = []) {
+      const targets = lead.children.filter(
+        (child) => !child.agent && (!added.length || added.includes(child.id)),
+      );
+      const title = added.length
+        ? t("Child chats added", "已添加子会话")
+        : t("Work with child chats", "让子会话一起工作");
+      step(
+        title,
+        t(
+          `Each chat keeps its history. Send a prompt in “${lead.title}” to check progress or delegate work.`,
+          `每条会话保留自己的记录。在主会话「${lead.title}」里发一条指令，就能查看进度或分派任务。`,
+        ),
+      );
+      if (!lead.hub) {
+        flow.append(
+          actionButton(
+            "convert-lead",
+            t("Make the parent a Hub", "将主会话设为 Hub"),
+            () => makeHub(lead),
+            "accent",
+          ),
+        );
+        return;
+      }
+      const status = element(
+        "p",
+        "",
+        t("Checking Hub Skill…", "正在检查 Hub Skill…"),
+      );
+      flow.append(status);
+      let result;
+      try {
+        result = await request("status", "skill");
+      } catch {}
+      if (!status.isConnected) return;
+      status.remove();
+      if (!result || result.state === "absent") {
+        choice(
+          "setup-collaboration",
+          t("Set up $hub", "设置 $hub"),
+          t(
+            "Install the Skill to see prompts for these chats.",
+            "安装 Skill 后，选择提示词并发到主会话。",
+          ),
+          () => skillPage(lead),
+        );
+        return;
+      }
+      if (!targets.length) {
+        hubReady(lead);
+        return;
+      }
+      flow.append(examples(targets));
+      linkTo(
+        "return-lead",
+        t("Open main chat", "打开主会话"),
+        "codex://threads/" + lead.id,
       );
     }
     function makeHub(r) {
@@ -1561,7 +1628,7 @@
         ),
       ],
     ];
-    function examples() {
+    function examples(targets = []) {
       const holder = element("div", "prompts");
       const tabs = element("div", "tabs"),
         text = element("p", "prompt");
@@ -1582,8 +1649,40 @@
         },
         "accent",
       );
-      for (const [name, content] of prompts) {
+      const select = element("select", "");
+      select.hidden = true;
+      select.id = "dispatch-target";
+      select.setAttribute(
+        "aria-label",
+        t("Choose a child chat", "选择要派活的子会话"),
+      );
+      for (const child of targets)
+        select.add(
+          new Option(child.title + " · " + child.id.slice(-8), child.id),
+        );
+      const entries = targets.length
+        ? [
+            [
+              t("Check progress", "先看进度"),
+              t(
+                "$hub Read the latest progress in this Hub’s existing child chats. Summarize each chat’s work, blockers and next step. Do not send messages.",
+                "$hub 请读取这个 Hub 下已有子会话的最近进展，按会话列出分工、卡点和下一步。这次只汇总，不派活。",
+              ),
+            ],
+            [
+              t("Assign a task", "派个任务"),
+              () =>
+                t(
+                  `$hub Send one request to the direct child with ID ${select.value}. Ask it to list the remaining checks for its current task. Wait for its reply and summarize it here.`,
+                  `$hub 请向当前 Hub 下 ID 为 ${select.value} 的子会话发一条任务，让它列出当前工作还缺哪些验证。等它回复后，在这里汇总。`,
+                ),
+            ],
+          ]
+        : prompts;
+      for (const [name, prompt] of entries) {
         const tab = actionButton("", name, () => {
+          select.hidden = typeof prompt !== "function";
+          const content = select.hidden ? prompt : prompt();
           selectedPrompt = content;
           text.textContent = content;
           for (const b of tabs.children)
@@ -1593,7 +1692,23 @@
         tabs.append(tab);
       }
       tabs.firstChild.click();
-      holder.append(tabs, text, copy);
+      holder.append(tabs);
+      if (targets.length) {
+        select.onchange = () => tabs.lastChild.click();
+        holder.append(select);
+      }
+      holder.append(text, copy);
+      if (targets.length)
+        holder.append(
+          element(
+            "p",
+            "",
+            t(
+              "Copy the prompt, open the main chat, then paste and send it.",
+              "复制提示词，打开主会话，粘贴后发送。",
+            ),
+          ),
+        );
       return holder;
     }
     async function skillPage(lead = null, op = "status") {
@@ -1708,7 +1823,9 @@
               ),
             ),
           );
-        flow.append(examples());
+        flow.append(
+          examples(lead?.children.filter((child) => !child.agent) || []),
+        );
         if (lead)
           linkTo(
             "return-lead",
@@ -2082,6 +2199,10 @@
               () => save({ op: "setHub", id: r.id, enabled: !r.hub }),
             );
             button(t("Add child chats…", "添加子会话…"), () => pickChats(r));
+            if (r.hub && r.children.some((child) => !child.agent))
+              button(t("Work with child chats", "多会话协作"), () =>
+                collaboration(r),
+              );
           }
           if (nativeSync) button(t("Archive…", "归档…"), confirmChange);
           button(t("Change grouping", "调整分组"), () => edit(r, false, true));
