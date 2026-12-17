@@ -70,6 +70,17 @@ struct DockSmoke {
         reader.poll(pid:300,root:root,now:3)
         precondition(reader.selected == nil)
 
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.seekToEnd()
+        for (path,hidden) in [("/settings/account",true), ("/settings/general?tab=theme",true),
+                              ("/settings",true), ("/settings-help",false), ("/local/"+id,false)] {
+            try handle.write(contentsOf:Data((prefix + path + " windowId=1\n").utf8))
+            reader.poll(pid:300,root:root,now:4)
+            precondition(reader.inSettings == hidden)
+        }
+        precondition(reader.selected == id)
+        try handle.close()
+
         var db: OpaquePointer?
         precondition(sqlite3_open(root.appendingPathComponent(".codex-global-state.sqlite").path, &db) == SQLITE_OK)
         let sql = #"""

@@ -56,6 +56,7 @@ struct HubRouteReader {
     private var remainder = Data()
     private var nextScan: TimeInterval = 0
     private(set) var selected: String?
+    private(set) var inSettings = false
     private var pid: pid_t?
     private static let route = try! NSRegularExpression(
         pattern: #"^\d{4}-\d\d-\d\dT[0-9:.]+Z info \[electron-message-handler\] IAB_LIFECYCLE received browser sidebar owner sync [^\r\n]*? ownerRoutePath=([^ \r\n]+) windowId=\d+\s*$"#)
@@ -105,7 +106,8 @@ struct HubRouteReader {
                 guard text.contains("ownerRoutePath="),
                       let match = Self.route.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                       let range = Range(match.range(at: 1), in: text) else { continue }
-                let path = text[range].prefix(while: { $0 != "?" }).split(separator: "/")
+                let path = text[range].prefix(while: { $0 != "?" && $0 != "#" }).split(separator: "/")
+                inSettings = path.first == "settings"
                 selected = path.count == 2 && path[0] == "local"
                     ? UUID(uuidString: String(path[1]))?.uuidString.lowercased() : nil
                 return

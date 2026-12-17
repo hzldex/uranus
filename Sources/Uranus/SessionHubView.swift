@@ -133,6 +133,37 @@ struct HubWebView: NSViewRepresentable {
         let onOpen: () -> Void
         var showProjects: (() -> Void)?
         var didLoad: (() -> Void)?
+        private var route = HubRouteReader()
+
+        private func context(_ command: String, reply: @escaping (Any?, String?) -> Void) {
+            let defaults = UserDefaults.standard
+            if command == "dismissGuide" { defaults.set(true, forKey: "hub.dismissedGuide") }
+            if command == "finishNew" { defaults.removeObject(forKey: "hub.pendingNew") }
+            let user = FileManager.default.homeDirectoryForCurrentUser
+            let logs = user.appendingPathComponent("Library/Logs/com.openai.codex")
+            let pid = NSRunningApplication.runningApplications(withBundleIdentifier: "com.openai.codex").first?.processIdentifier
+            let pending = defaults.double(forKey: "hub.pendingNew")
+            let dismissed = defaults.bool(forKey: "hub.dismissedGuide")
+            let previous = route
+            Task { @MainActor in
+                let reader = await Task.detached(priority: .utility) {
+                    var reader = previous
+                    if let pid { reader.poll(pid: pid, root: logs, now: ProcessInfo.processInfo.systemUptime) }
+                    return reader
+                }.value
+                self.route = reader
+                let value: [String:Any] = [
+                    "current": pid == nil ? "" : (reader.selected ?? ""),
+                    "dismissed": dismissed,
+                    "pending": pending > Date().timeIntervalSince1970 - 1800
+                ]
+                guard let json = try? JSONSerialization.data(withJSONObject: ["value":value]) else {
+                    reply(nil, "Context unavailable")
+                    return
+                }
+                reply(String(decoding:json,as: UTF8.self),nil)
+            }
+        }
         init(onOpen: @escaping () -> Void) { self.onOpen = onOpen }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { didLoad?() }
@@ -146,10 +177,25 @@ struct HubWebView: NSViewRepresentable {
                                    replyHandler: @escaping (Any?, String?) -> Void) {
             guard message.frameInfo.isMainFrame, message.name == "sessionHub",
                   let body = message.body as? [String: Any],
-                  let method = body["method"] as? String, ["tree", "archives"].contains(method),
+                  let method = body["method"] as? String,
+                  ["tree", "archives", "context", "dismissGuide", "finishNew", "skill", "copyPrompt"].contains(method),
                   let data = try? JSONSerialization.data(withJSONObject: body),
                   data.count <= 65536 else {
                 replyHandler(nil, "Invalid Hub request")
+                return
+            }
+            if ["context", "dismissGuide", "finishNew"].contains(method) {
+                context(method, reply: replyHandler)
+                return
+            }
+            if method == "copyPrompt" {
+                guard let text = body["action"] as? String, text.hasPrefix("$hub "), text.count <= 800 else {
+                    replyHandler(nil, "Invalid prompt")
+                    return
+                }
+                NSPasteboard.general.clearContents()
+                let ok = NSPasteboard.general.setString(text, forType: .string)
+                replyHandler(ok ? #"{"value":true}"# : #"{"error":"failed"}"#, nil)
                 return
             }
             pipe.send(data, reply: replyHandler)
@@ -165,6 +211,20 @@ struct HubWebView: NSViewRepresentable {
             if action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,
                action.request.url?.absoluteString == "sessionhub://hide" {
                 showProjects?()
+                return
+            }
+            if action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,
+               let url = action.request.url, url.absoluteString == "codex://threads/new", let desktop = HubRuntime.desktop {
+                NSWorkspace.shared.open([url], withApplicationAt: desktop, configuration: .init()) { [weak self] app, _ in
+                    DispatchQueue.main.async {
+                        if app != nil {
+                            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "hub.pendingNew")
+                            self?.onOpen()
+                        } else {
+                            webView.evaluateJavaScript("window.newChatFailed?.()",completionHandler:nil)
+                        }
+                    }
+                }
                 return
             }
             guard action.sourceFrame.isMainFrame, action.navigationType == .linkActivated,

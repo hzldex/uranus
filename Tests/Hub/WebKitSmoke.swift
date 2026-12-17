@@ -4,6 +4,9 @@ import WebKit
 
 @MainActor
 final class Fixture: NSObject, WKScriptMessageHandlerWithReply {
+    private var dismissed = false
+    private var enabled = false
+    private var installed = false
     func userContentController(_ controller: WKUserContentController,
                                didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
@@ -12,8 +15,20 @@ final class Fixture: NSObject, WKScriptMessageHandlerWithReply {
             return
         }
         switch data["method"] as? String {
+        case "context","dismissGuide","finishNew":
+            if data["method"] as? String == "dismissGuide" { dismissed = true }
+            replyHandler(#"{"value":{"current":"lead","pending":false,"dismissed":\#(dismissed)}}"#, nil)
+        case "skill":
+            if data["action"] as? String == "install" { installed = true }
+            let state = installed ? "current" : "absent"
+            replyHandler(#"{"value":{"state":"\#(state)","version":"1.0.0"}}"#,nil)
+        case "copyPrompt":
+            replyHandler(#"{"value":true}"#,nil)
         case "tree":
-            replyHandler(#"{"value":{"revision":0,"pins":["lead"],"rows":[{"id":"lead","title":"Lead <b>text</b>","projectName":"Fixture","folder":"local","hub":true,"status":"completed","children":[{"id":"worker","parent":"lead","title":"Child","folder":"local","agent":true,"status":"completed","children":[]}]}]}}"#, nil)
+            if let action = data["action"] as? [String:Any], action["op"] as? String == "setHub" {
+                enabled = true
+            }
+            replyHandler(#"{"value":{"revision":0,"pins":["lead"],"rows":[{"id":"lead","title":"Lead <b>text</b>","projectName":"Fixture","folder":"local","hub":\#(enabled),"status":"completed","children":[{"id":"worker","parent":"lead","title":"Child","folder":"local","agent":true,"status":"completed","children":[]}]}]}}"#, nil)
         case "archives":
             replyHandler(#"{"value":[{"id":"other","title":"History","folder":"local","updated":1,"archived":true}]}"#, nil)
         default:
@@ -38,32 +53,41 @@ struct WebKitSmoke {
                 break
             }
         }
-        let interaction = """
-        (() => {
-          if (document.querySelector('#pinned b') || document.documentElement.scrollWidth > innerWidth) return false;
-          window.enableDock();
-          window.enableDock();
-          if (document.querySelectorAll('#return-projects').length !== 1) return false;
-          window.dockSelect('worker');
-          if (!$('worker')?.closest('.row').classList.contains('current')) return false;
-          window.dockHover([20,80]);
-          window.dockHover(null);
-          document.querySelector('#pinned .branch').click();
-          if (!document.querySelector('#pinned a[data-chat=worker]')) return false;
-          $('new-hub').click();
-          if (!$('editor').open || $('choices').childElementCount !== 1) return false;
-          $('editor').close();
-          $('archive').click();
-          return true;
-        })()
-        """
-        let ok = try await view.evaluateJavaScript(interaction)
-        precondition(ok as? Bool == true, "Hub interaction failed")
+        func expect(_ code: String) async throws {
+            let value = try await view.evaluateJavaScript(code)
+            precondition(value as? Bool == true, "Failed UI step " + code)
+        }
+        func until(_ code: String) async throws {
+            for _ in 0..<100 {
+                if (try await view.evaluateJavaScript(code)) as? Bool == true { return }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            fatalError("Timed out " + code)
+        }
+        try await expect("!!$('welcome') && !document.querySelector('#pinned b') && document.documentElement.scrollWidth <= innerWidth")
+        try await expect("$('skip').click(); !$('welcome')")
+        try await expect("$('guide').click(); $('flow').open")
+        try await expect("$('guide-create').click(); $('new-chat').href === 'codex://threads/new'")
+        try await until("!$('use-current').disabled")
+        try await expect("$('choose-existing').click(); $('editor').open && $('choices').childElementCount === 1")
+        try await expect("$('editor').close(); $('new-hub').click(); $('flow').open")
+        try await until("!$('use-current').disabled")
+        try await expect("$('use-current').click(); true")
+        try await until("!!$('open-lead') && !!$('add-existing') && !!$('enable-skill')")
+        try await expect("$('enable-skill').click(); true")
+        try await until("!!$('install-skill')")
+        try await expect("$('install-skill').click(); true")
+        try await until("!!$('copy-prompt') && !!$('uninstall-skill')")
+        try await expect("$('copy-prompt').click(); true")
+        try await expect("$('flow').close();window.enableDock();window.enableDock();document.querySelectorAll('#return-projects').length === 1")
+        try await expect("window.dockSelect('worker'); !!$('worker')?.closest('.row').classList.contains('current')")
+        try await expect("window.dockHover([20,80]);window.dockHover(null);document.querySelector('#pinned .branch').click();!!document.querySelector('#pinned a[data-chat=worker]')")
+        try await expect("$('archive').click(); true")
         for _ in 0..<50 {
             try await Task.sleep(nanoseconds: 100_000_000)
             let ready = try await view.evaluateJavaScript("!!document.querySelector('.archive-item')")
             if ready as? Bool == true {
-                print("WebKit bridge, pinned children, safe text, Hub picker and archives passed")
+                print("WebKit onboarding, dismissal, new/current/existing paths, setup, copy, pins and archives passed")
                 return
             }
         }

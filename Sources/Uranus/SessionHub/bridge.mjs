@@ -13,6 +13,7 @@ import {
   snapshot,
   writers,
 } from "./codex-tree.js";
+import { manageSkill } from "./skill-manager.mjs";
 import { createHub } from "./session-hub.js";
 
 function localScope() {
@@ -106,6 +107,28 @@ process.stdout.on("error", () => {
 });
 
 async function dispatch({ method, action }) {
+  if (method === "skill") {
+    try {
+      const home = process.env.CODEX_HOME || join(homedir(), ".codex");
+      const state = manageSkill(home, action || "status");
+      if (api && action && action !== "status") {
+        try {
+          const list = await api.request("skills/list", {
+            cwds: [homedir()],
+            forceReload: true,
+          });
+          state.discovered = list.data.some((d) =>
+            d.skills?.some((s) => s.name === "hub" && s.enabled),
+          );
+        } catch {
+          /* Some versions discover skills only on the next chat. */
+        }
+      }
+      return state;
+    } catch {
+      throw new DesktopError("skill-unavailable");
+    }
+  }
   if (method !== "tree" && method !== "archives")
     throw new DesktopError("invalid");
   if (action != null && (method !== "tree" || !allowed.has(action.op)))

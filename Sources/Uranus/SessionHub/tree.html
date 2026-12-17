@@ -706,6 +706,170 @@
     .archiving #heading {
       font-weight: 600;
     }
+    :root {
+      --accent: #5156b8;
+      --tint: #5e6ad20d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --accent: #b3b8ff;
+        --tint: #858dff17;
+      }
+    }
+    .welcome,
+    #flow {
+      position: relative;
+      font-size: 13px;
+    }
+    .welcome {
+      margin: 6px 3px 12px;
+      padding: 13px;
+      background: var(--tint);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+    #flow {
+      position: fixed;
+      max-height: 93vh;
+      padding: 16px;
+    }
+    #flow h2,
+    .welcome h2 {
+      margin: 0 20px 6px 0;
+      font-size: 15px;
+    }
+    .welcome p,
+    #flow p {
+      line-height: 1.5;
+      color: var(--muted);
+      font-size: 12px;
+      margin: 4px 0 12px;
+    }
+    .dismiss {
+      position: absolute;
+      right: 6px;
+      top: 6px;
+      width: 26px;
+      height: 26px;
+      font-size: 18px;
+      color: var(--muted);
+    }
+    .example {
+      padding: 8px 10px;
+      margin: 10px 0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--bg);
+    }
+    .example small,
+    .option small {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 400;
+      display: block;
+    }
+    .sample-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      line-height: 1.9;
+    }
+    .sample-row svg {
+      width: 14px;
+      color: var(--muted);
+    }
+    .sample-row small {
+      margin-left: auto;
+    }
+    .sample-row:first-of-type small {
+      color: var(--accent);
+      font-weight: 600;
+    }
+    .sample-row + .sample-row {
+      margin-left: 8px;
+      padding-left: 11px;
+      border-left: 1px solid var(--line);
+    }
+    .option {
+      display: block;
+      text-align: left;
+      width: 100%;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 9px 11px;
+      margin: 8px 0;
+      overflow-wrap: anywhere;
+      font-weight: 550;
+    }
+    .option small {
+      margin-top: 3px;
+    }
+    .option:disabled {
+      opacity: 0.62;
+      cursor: default;
+    }
+    .option:hover:not(:disabled),
+    .tabs [aria-pressed="true"] {
+      background: var(--tint);
+      color: var(--accent);
+    }
+    .accent,
+    .quiet,
+    .tabs button {
+      font-size: 12px;
+      padding: 7px 9px;
+      font-weight: 500;
+    }
+    .quiet {
+      color: var(--muted);
+    }
+    .accent {
+      background: var(--text);
+      color: var(--bg);
+      border-radius: 8px;
+    }
+    .accent:hover {
+      opacity: 0.85;
+      background: var(--text);
+    }
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+    .prompts {
+      margin: 10px 0;
+      padding-top: 10px;
+      border-top: 1px solid var(--line);
+    }
+    .prompts .tabs button {
+      font-size: 11px;
+      padding: 5px 6px;
+    }
+    #flow .skill-status,
+    #flow .prompt {
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: var(--tint);
+      color: var(--text);
+      user-select: text;
+    }
+    #flow .prompt {
+      margin: 6px 0 10px;
+    }
+    @media (max-width: 270px) {
+      .welcome,
+      #flow {
+        padding: 10px;
+      }
+      .sample-row {
+        font-size: 11px;
+      }
+      .welcome .quiet {
+        padding: 6px;
+      }
+    }
   </style>
   <main>
     <header>
@@ -724,6 +888,8 @@
         <button id="organize" hidden></button>
         <button id="expand"></button>
         <button id="collapse"></button>
+        <button id="guide"></button>
+        <button id="manage-skill"></button>
         <button id="help"></button>
         <small id="stamp"></small>
       </nav>
@@ -732,6 +898,7 @@
     </header>
     <section id="pinned"></section>
     <div id="notice" role="alert"></div>
+    <dialog id="flow" aria-labelledby="flow-title"></dialog>
     <dialog id="editor" aria-labelledby="edit-title">
       <h2 id="edit-title"></h2>
       <dl id="details"></dl>
@@ -824,7 +991,7 @@
     }
     $("find").onclick = () => toggleSearch($("search").hidden);
     document.addEventListener("keydown", (e) => {
-      if ($("editor").open || e.key !== "Escape") return;
+      if ($("editor").open || $("flow").open || e.key !== "Escape") return;
       if (!$("menu").hidden) toggleMenu(false);
       else if (!$("search").hidden) toggleSearch(false);
     });
@@ -862,9 +1029,11 @@
       button.onclick = () => edit(r, false, false);
       return button;
     }
-    let hoverPoint = null, hovered = null;
+    let hoverPoint = null,
+      hovered = null;
     function refreshHover() {
-      const hit = hoverPoint && document.elementFromPoint(...hoverPoint)?.closest(".row");
+      const hit =
+        hoverPoint && document.elementFromPoint(...hoverPoint)?.closest(".row");
       if (hit === hovered) return;
       hovered?.classList.remove("pointer-over");
       hovered = hit;
@@ -873,17 +1042,24 @@
     window.enableDock = () => {
       if ($("return-projects")) return;
       document.documentElement.classList.add("native-hover");
-      const button = element("a","back",t("Projects","原列表"));
+      const button = element("a", "back", t("Projects", "原列表"));
       button.id = "return-projects";
       button.href = "sessionhub://hide";
       document.querySelector(".bar").append(button);
-      window.dockHover = point => { hoverPoint = point; refreshHover(); };
-      window.dockSelect = selectSession;
-      window.dockScroll = delta => {
-        if (!$("editor").open && $("menu").hidden) $("tree").scrollBy(0, delta);
+      window.dockHover = (point) => {
+        hoverPoint = point;
+        refreshHover();
       };
-      document.addEventListener("scroll",refreshHover,{passive:true,capture:true});
-      $("editor").addEventListener("close",refreshHover);
+      window.dockSelect = selectSession;
+      window.dockScroll = (delta) => {
+        if (!$("editor").open && !$("flow").open && $("menu").hidden)
+          $("tree").scrollBy(0, delta);
+      };
+      document.addEventListener("scroll", refreshHover, {
+        passive: true,
+        capture: true,
+      });
+      $("editor").addEventListener("close", refreshHover);
     };
     const folded = new Set();
     let dragged = null;
@@ -963,6 +1139,8 @@
           $("pinned").scrollTop = 0;
         }
         notice("");
+        if (action.op === "setHub" && action.enabled)
+          hubReady(flatten(rows).find((r) => r.id === action.id));
         if (action.op === "archive") {
           notice(t("Archived in Codex", "已归档到 Codex"));
         } else if (action.op === "restore") {
@@ -1025,6 +1203,492 @@
     function fold() {
       return save({ op: "fold", ids: [...folded] });
     }
+    let context = { dismissed: true, pending: false, current: "" };
+    const flow = $("flow");
+    function actionButton(id, title, fn, style = "") {
+      const button = element("button", style, title);
+      if (id) button.id = id;
+      button.onclick = fn;
+      return button;
+    }
+    function step(title, text) {
+      const heading = element("h2", "", title);
+      heading.id = "flow-title";
+      const close = actionButton(
+        "flow-close",
+        "×",
+        () => flow.close(),
+        "dismiss",
+      );
+      label(close, t("Close", "关闭"));
+      flow.replaceChildren(close, heading, element("p", "", text));
+      if (!flow.open) flow.showModal();
+      flow.scrollTop = 0;
+    }
+    function choice(id, title, detail, fn) {
+      const button = actionButton(id, title, fn, "option");
+      button.append(element("small", "", detail));
+      flow.append(button);
+      return button;
+    }
+    function linkTo(id, title, href) {
+      const link = element("a", "option", title);
+      link.id = id;
+      link.href = href;
+      link.onclick = () => flow.close();
+      flow.append(link);
+      return link;
+    }
+    function example() {
+      const sample = element("div", "example");
+      sample.append(element("small", "", t("Example", "示例")));
+      for (const [name, state] of [
+        [t("Website redesign", "网站改版"), "Hub"],
+        [t("Front end", "前端开发"), t("Running", "进行中")],
+        [t("API", "后端接口"), t("Decide", "待决策")],
+        [t("Tests", "测试验收"), t("Done", "已完成")],
+      ]) {
+        const row = element("div", "sample-row");
+        row.append(
+          icon("chat"),
+          element("span", "", name),
+          element("small", "", state),
+        );
+        sample.append(row);
+      }
+      return sample;
+    }
+    const introTitle = t("Keep related chats together", "把相关对话放在一起");
+    const introText = t(
+      "A Hub is a main chat. Group other chats under it and open each one independently.",
+      "选一条对话作为主会话，把相关讨论放在它下面。每条对话都能单独打开。",
+    );
+    function dismissGuide() {
+      context.dismissed = true;
+      $("welcome")?.remove();
+      request(null, "dismissGuide").catch(() =>
+        notice(t("Could not save preference", "未能保存引导偏好")),
+      );
+    }
+    function showWelcome() {
+      $("welcome")?.remove();
+      if (archiveOpen || $("search").value) return;
+      const first = !flatten(rows).some((r) => r.hub);
+      if (!context.pending && (context.dismissed || !first)) return;
+      const card = element("section", "welcome");
+      card.id = "welcome";
+      const close = actionButton(
+        "skip",
+        "×",
+        () => {
+          if (context.pending) finishNew();
+          else dismissGuide();
+        },
+        "dismiss",
+      );
+      label(close, t("Dismiss", "关闭"));
+      card.append(close);
+      if (context.pending) {
+        card.append(
+          element("h2", "", t("Finish creating your Hub", "完成 Hub 创建")),
+          element(
+            "p",
+            "",
+            t(
+              "Send your first message in Codex, then choose the saved chat here.",
+              "先在 Codex 发第一条消息，保存后回来选中那条对话。",
+            ),
+          ),
+          actionButton(
+            "continue-new",
+            t("Choose chat", "选择主会话"),
+            createFlow,
+            "accent",
+          ),
+        );
+      } else {
+        card.append(
+          element("h2", "", introTitle),
+          element("p", "", introText),
+          example(),
+          actionButton(
+            "first-hub",
+            t("Create a Hub", "创建第一个 Hub"),
+            createFlow,
+            "accent",
+          ),
+          actionButton(
+            "guide-link",
+            t("Learn more", "了解更多"),
+            guide,
+            "quiet",
+          ),
+        );
+      }
+      $("tree").prepend(card);
+    }
+    function guide() {
+      step(t("Getting started", "快速上手"), introText);
+      flow.append(example());
+      choice(
+        "guide-create",
+        t("1. Organize chats", "1. 整理对话"),
+        t(
+          "Create a Hub, then use its Hub badge to add chats. This never merges their histories.",
+          "创建 Hub 后点会话名旁的 Hub 添加子对话。各自的聊天记录保持独立。",
+        ),
+        createFlow,
+      );
+      flow.append(
+        element(
+          "p",
+          "",
+          t(
+            "2. Dock the tree from the top of the Uranus Hub page. Use Projects to switch back. Accessibility is optional for scrolling and popup detection.",
+            "2. 在 Uranus 的会话树页点「吸附侧栏」，点「原列表」切回。滚轮接管和弹层检测可按需开启辅助功能权限。",
+          ),
+        ),
+      );
+      choice(
+        "guide-skill",
+        t("3. Coordinate work", "3. 多会话协作"),
+        t(
+          "Optional Skill for delegation, reports and a task board.",
+          "可选安装 $hub，按专题分工、收取回报、查看任务看板。",
+        ),
+        () => skillPage(),
+      );
+      flow.append(
+        actionButton(
+          "guide-details",
+          t("More controls", "更多操作说明"),
+          () => {
+            flow.close();
+            edit(null, true);
+          },
+          "quiet",
+        ),
+      );
+    }
+    async function finishNew() {
+      context.pending = false;
+      $("welcome")?.remove();
+      try {
+        await request(null, "finishNew");
+      } catch {}
+    }
+    function hubReady(r) {
+      if (!r) return;
+      dismissGuide();
+      if (context.pending) finishNew();
+      step(t("Hub ready", "Hub 已就绪"), r.title);
+      linkTo(
+        "open-lead",
+        t("Open main chat", "打开主会话"),
+        "codex://threads/" + r.id,
+      );
+      choice(
+        "add-existing",
+        t("Add existing chats", "添加已有对话"),
+        t(
+          "You can do this later from the Hub badge.",
+          "可以稍后再点 Hub 标记添加。",
+        ),
+        () => {
+          flow.close();
+          pickChats(r);
+        },
+      );
+      choice(
+        "enable-skill",
+        t("Coordinate chats with $hub", "启用多会话协作"),
+        t(
+          "Optional · See examples and manage the Skill",
+          "可选 · 查看示例和管理 Skill",
+        ),
+        () => skillPage(r),
+      );
+    }
+    function makeHub(r) {
+      if (r.hub) {
+        hubReady(r);
+        return;
+      }
+      flow.close();
+      save({ op: "setHub", id: r.id, enabled: true });
+    }
+    async function createFlow() {
+      step(
+        t("Create a Hub", "创建 Hub"),
+        t(
+          "Choose a main chat. You can add child chats later.",
+          "选一条主会话就能开始，子对话可以以后再加。",
+        ),
+      );
+      const newLink = linkTo(
+        "new-chat",
+        t("New main chat", "新建主会话"),
+        "codex://threads/new",
+      );
+      newLink.append(
+        element(
+          "small",
+          "",
+          t(
+            "Open Codex, send a message, then return to confirm.",
+            "前往 Codex，发出第一条消息后回这里确认。",
+          ),
+        ),
+      );
+      const current = choice(
+        "use-current",
+        t("Use current chat", "使用当前会话"),
+        t("Checking the active Codex chat…", "正在确认当前会话…"),
+        null,
+      );
+      current.disabled = true;
+      choice(
+        "choose-existing",
+        t("Choose an existing chat", "选择已有会话"),
+        t("Search your local history", "从本机历史记录搜索"),
+        () => {
+          flow.close();
+          pickChats();
+        },
+      );
+      let info;
+      try {
+        info = await request(null, "context");
+      } catch {}
+      if (!flow.open || !current.isConnected) return;
+      const r = flatten(rows).find(
+        (row) => row.id === info?.current && !row.agent,
+      );
+      current.lastChild.textContent =
+        r?.title ||
+        t(
+          "Open a saved chat in Codex or choose from history.",
+          "请先在 Codex 打开已保存的会话，或从历史记录选择。",
+        );
+      if (r) {
+        current.disabled = false;
+        current.onclick = () => makeHub(r);
+      }
+    }
+    window.newChatFailed = () =>
+      notice(
+        t(
+          "Open New chat in Codex, then return here.",
+          "请在 Codex 点 New chat，保存后再回来选择。",
+        ),
+      );
+    const prompts = [
+      [
+        t("Start", "初始化"),
+        t(
+          "$hub Make this chat my Hub. List the current topics and tasks without creating demo chats.",
+          "$hub 把当前会话设为 Hub，列出现有分工和待办，暂时不要创建示例会话。",
+        ),
+      ],
+      [
+        t("Build", "开发"),
+        t(
+          "$hub Create separate chats for front end, API and testing. Start by agreeing on scope and interfaces. Report dependencies and blockers.",
+          "$hub 为前端、后端和测试各创建一个独立子会话。先明确接口和分工，汇总依赖和阻塞点。",
+        ),
+      ],
+      [
+        t("Research", "调研"),
+        t(
+          "$hub Create two independent chats for technical feasibility and user needs. Summarize evidence, risks and open questions.",
+          "$hub 创建两个独立子会话，分别调研技术可行性和用户需求。汇总证据、风险和待确认项。",
+        ),
+      ],
+      [
+        t("Triage", "日常排查"),
+        t(
+          "$hub Create one ordinary triage child chat and reuse it for miscellaneous investigations. Keep each issue separate.",
+          "$hub 创建一个普通的杂项排查子会话，后续没有明确归属的排查复用它。每个问题单独记录。",
+        ),
+      ],
+      [
+        t("Progress", "进度"),
+        t(
+          "$hub todo. Summarize new progress, blockers and pending decisions. Do not dispatch.",
+          "$hub todo，汇总新进展、阻塞和待决策事项，只读不派活。",
+        ),
+      ],
+    ];
+    function examples() {
+      const holder = element("div", "prompts");
+      const tabs = element("div", "tabs"),
+        text = element("p", "prompt");
+      let selectedPrompt;
+      const copy = actionButton(
+        "copy-prompt",
+        t("Copy prompt", "复制提示词"),
+        async () => {
+          try {
+            await request(selectedPrompt, "copyPrompt");
+            copy.textContent = t(
+              "Copied · paste in Codex",
+              "已复制，去 Codex 粘贴",
+            );
+          } catch {
+            copy.textContent = t("Select text to copy", "请选中文字复制");
+          }
+        },
+        "accent",
+      );
+      for (const [name, content] of prompts) {
+        const tab = actionButton("", name, () => {
+          selectedPrompt = content;
+          text.textContent = content;
+          for (const b of tabs.children)
+            b.setAttribute("aria-pressed", String(b === tab));
+          copy.textContent = t("Copy prompt", "复制提示词");
+        });
+        tabs.append(tab);
+      }
+      tabs.firstChild.click();
+      holder.append(tabs, text, copy);
+      return holder;
+    }
+    async function skillPage(lead = null, op = "status") {
+      step(
+        t("Hub Skill", "多会话协作"),
+        t(
+          "Delegate to separate chats, verify results and track tasks. Grouping works without the Skill.",
+          "让主会话按专题分派、核验结果并维护任务看板。只整理对话也可以不装。",
+        ),
+      );
+      const status = element("p", "skill-status", t("Checking…", "检测中…"));
+      flow.append(status);
+      let result;
+      try {
+        result = await request(op, "skill");
+      } catch {
+        if (!status.isConnected) return;
+        status.textContent = t(
+          "Cannot verify the Skill. Check its folder and try again.",
+          "无法确认 Skill 状态，请检查目录和权限后重试。",
+        );
+        flow.append(
+          actionButton(
+            "retry-skill",
+            t("Retry", "重试"),
+            () => skillPage(lead),
+            "quiet",
+          ),
+        );
+        return;
+      }
+      if (!status.isConnected) return;
+      const messages = {
+        absent: t("Not installed", "未安装"),
+        current: t("Installed", "已安装"),
+        custom: t(
+          "Existing custom Skill · protected",
+          "已有自定义 Skill，原文件受保护",
+        ),
+        newer: t("Newer version installed", "已安装更高版本"),
+        update: t("Update available", "有更新"),
+      };
+      const { state, version, installed, canRestore } = result;
+      status.textContent =
+        messages[state] +
+        (installed ? " · v" + installed : "") +
+        "\n$CODEX_HOME/skills/hub";
+      if (state === "custom")
+        status.append(
+          "\n" +
+            t(
+              "Uranus won't replace or remove this folder.",
+              "Uranus 不会覆盖或卸载这个目录。",
+            ),
+        );
+      const buttons = element("div", "tabs");
+      if (state === "absent" || state === "update") {
+        const verb =
+          state === "absent" ? t("Install", "安装") : t("Update", "更新");
+        buttons.append(
+          actionButton(
+            "install-skill",
+            verb + " v" + version,
+            () => skillPage(lead, state === "absent" ? "install" : "update"),
+            "accent",
+          ),
+        );
+      }
+      const confirm = (title, command) => {
+        step(
+          title,
+          t(
+            "The current version is backed up locally. Your chat groups and boards stay intact.",
+            "当前版本会备份到本机，分组和任务看板会保留。",
+          ),
+        );
+        flow.append(
+          actionButton(
+            "confirm-change",
+            title,
+            () => skillPage(lead, command),
+            "accent",
+          ),
+          actionButton("", t("Cancel", "取消"), () => skillPage(lead), "quiet"),
+        );
+      };
+      if (canRestore && !["newer", "custom"].includes(state))
+        buttons.append(
+          actionButton(
+            "restore-skill",
+            t("Restore backup", "恢复备份"),
+            () => confirm(t("Restore backup", "恢复备份"), "restore"),
+            "quiet",
+          ),
+        );
+      if (["current", "update"].includes(state))
+        buttons.append(
+          actionButton(
+            "uninstall-skill",
+            t("Uninstall", "卸载"),
+            () => confirm(t("Uninstall Skill", "卸载 Skill"), "uninstall"),
+            "quiet",
+          ),
+        );
+      flow.append(buttons);
+      if (state !== "absent") {
+        if (result.discovered === false)
+          flow.append(
+            element(
+              "p",
+              "",
+              t(
+                "Not yet active. Check Skills in Codex or reopen a chat.",
+                "尚未检测到启用状态，请检查 Codex 的 Skills 设置或重开会话。",
+              ),
+            ),
+          );
+        flow.append(examples());
+        if (lead)
+          linkTo(
+            "return-lead",
+            t("Open main chat", "打开主会话"),
+            "codex://threads/" + lead.id,
+          );
+      }
+      flow.append(
+        element(
+          "p",
+          "",
+          t(
+            "Installation stays local. Cross-chat messages need your permission. No prompt is sent automatically.",
+            "安装只写本机文件，默认目录为 ~/.codex/skills/hub。跨会话消息需要你的授权，不会自动发送提示词。",
+          ),
+        ),
+      );
+    }
+
     function pickChats(parent = null) {
       const dialog = $("editor"),
         filter = $("filter-chats"),
@@ -1114,12 +1778,10 @@
               count();
             };
             row.append(check);
-          } else if (r.hub) {
-            row.onclick = () => pickChats(r);
           } else
             row.onclick = () => {
               dialog.close();
-              save({ op: "setHub", id: r.id, enabled: true });
+              makeHub(r);
             };
           row.append(title);
           choices.append(row);
@@ -1452,8 +2114,12 @@
     };
     $("new-hub").hidden = !editable || !allLocal;
     $("new-hub").append(icon("add"), "Hub");
-    label($("new-hub"), t("Make a chat a Hub", "选一条对话设为 Hub"));
-    $("new-hub").onclick = () => pickChats();
+    label($("new-hub"), t("Create a Hub", "创建 Hub"));
+    $("new-hub").onclick = createFlow;
+    $("guide").textContent = t("Quick start", "快速上手");
+    $("guide").onclick = guide;
+    $("manage-skill").textContent = t("Manage Hub Skill", "管理 Hub Skill");
+    $("manage-skill").onclick = () => skillPage();
     $("add").hidden = !editable || allLocal;
     $("add").append(icon("add"), t("Add chat", "添加会话"));
     label(
@@ -1976,9 +2642,19 @@
           ? allLocal
             ? projectView(branch, matches, q)
             : branch(rows)
-          : element("p", "empty", t("No matching sessions", "没有匹配的会话")),
+          : element(
+              "p",
+              "empty",
+              q
+                ? t("No matching sessions", "没有匹配的会话")
+                : t(
+                    "No saved chats yet. Start a chat in Codex.",
+                    "暂无已保存的会话。请先在 Codex 里开始一条对话。",
+                  ),
+            ),
       );
       highlight(selected);
+      showWelcome();
       if (hoverPoint) refreshHover();
       if (pendingReveal && !q && $(pendingReveal)) {
         $(pendingReveal).closest(".row").scrollIntoView({ block: "nearest" });
@@ -2019,12 +2695,27 @@
       : t("Snapshot", "快照");
     let loaded = false;
     async function update() {
-      if ((loaded && document.hidden) || busy || dragged || $("editor").open) return;
+      if (
+        (loaded && document.hidden) ||
+        busy ||
+        dragged ||
+        $("editor").open ||
+        flow.open
+      )
+        return;
       if (archiveOpen) return fetchArchive();
       busy = true;
       try {
-        const next = await request();
+        const [next, info] = await Promise.all([
+          request(),
+          request(null, "context").catch(() => context),
+        ]);
+        const introChanged =
+          context.dismissed !== info.dismissed ||
+          context.pending !== info.pending;
+        context = info;
         if (
+          introChanged ||
           !loaded ||
           next.revision !== revision ||
           JSON.stringify(next.pins || []) !== JSON.stringify(pins) ||

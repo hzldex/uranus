@@ -334,7 +334,13 @@ final class SessionHubDock: NSObject, ObservableObject {
             }.value
             metadataPending = false
             guard enabled, self.host?.pid == host.pid else { return }
+            let changedScreen = reader.inSettings != route.inSettings
             route = reader
+            if changedScreen {
+                overlays = HubDockOverlays()
+                nextSync = 0
+                if reader.inSettings { hide() }
+            }
             if let fresh {
                 prefs = fresh
                 let before = layout
@@ -448,6 +454,8 @@ final class SessionHubDock: NSObject, ObservableObject {
             else { removeWheel() }
         }
         metadata(target, now: now)
+        // Continue reading routes while both surfaces and wheel routing are suspended.
+        if route.inSettings { hide(); return }
         let screenHeight = CGDisplayBounds(CGMainDisplayID()).height
         guard let frame = layout.frame(window: target.bounds, screenHeight: screenHeight, width: prefs.width)
             else { hide(); return }
