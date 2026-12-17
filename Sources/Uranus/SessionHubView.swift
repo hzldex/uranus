@@ -178,7 +178,7 @@ struct HubWebView: NSViewRepresentable {
             guard message.frameInfo.isMainFrame, message.name == "sessionHub",
                   let body = message.body as? [String: Any],
                   let method = body["method"] as? String,
-                  ["tree", "archives", "context", "dismissGuide", "finishNew", "skill", "copyPrompt"].contains(method),
+                  ["tree", "archives", "context", "dismissGuide", "finishNew", "skill", "copyPrompt", "summarize", "summaryStatus"].contains(method),
                   let data = try? JSONSerialization.data(withJSONObject: body),
                   data.count <= 65536 else {
                 replyHandler(nil, "Invalid Hub request")
@@ -196,6 +196,32 @@ struct HubWebView: NSViewRepresentable {
                 NSPasteboard.general.clearContents()
                 let ok = NSPasteboard.general.setString(text, forType: .string)
                 replyHandler(ok ? #"{"value":true}"# : #"{"error":"failed"}"#, nil)
+                return
+            }
+            if method == "summarize" {
+                guard let desktop = HubRuntime.desktop, let action = body["action"] as? [String: Any],
+                      let id = action["id"] as? String, UUID(uuidString: id) != nil,
+                      let wake = URL(string: "codex://threads/wake/" + id) else {
+                    replyHandler(nil, "Invalid Hub")
+                    return
+                }
+                pipe.send(data) { result, error in
+                    guard let raw = result as? String,
+                          let response = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+                          let value = response["value"] as? [String: Any],
+                          value["threadId"] as? String == id, value["state"] as? String == "queued" else {
+                        replyHandler(result, error)
+                        return
+                    }
+                    // Wake an existing Desktop queue. Never resume the chat in the reader.
+                    let config = NSWorkspace.OpenConfiguration()
+                    config.activates = false
+                    NSWorkspace.shared.open([wake], withApplicationAt: desktop, configuration: config) { app, _ in
+                        DispatchQueue.main.async {
+                            replyHandler(app == nil ? #"{"value":{"state":"wakeFailed"}}"# : raw, nil)
+                        }
+                    }
+                }
                 return
             }
             pipe.send(data, reply: replyHandler)

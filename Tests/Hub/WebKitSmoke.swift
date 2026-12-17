@@ -22,6 +22,10 @@ final class Fixture: NSObject, WKScriptMessageHandlerWithReply {
             if data["action"] as? String == "install" { installed = true }
             let state = installed ? "current" : "absent"
             replyHandler(#"{"value":{"state":"\#(state)","version":"1.0.0"}}"#,nil)
+        case "summarize":
+            replyHandler(#"{"value":{"state":"queued"}}"#, nil)
+        case "summaryStatus":
+            replyHandler(#"{"value":{"state":"replied"}}"#, nil)
         case "copyPrompt":
             replyHandler(#"{"value":true}"#,nil)
         case "tree":
@@ -88,6 +92,10 @@ struct WebKitSmoke {
         try await until("!!$('copy-prompt') && !!$('uninstall-skill')")
         try await expect("$('copy-prompt').click(); true")
         try await expect("collaboration({...rows[0],children:[...rows[0].children,{title:'Existing',id:'child-01'},{title:'Other',id:'child-02'}]},['child-01','child-02']); true")
+        try await expect("!!$('summarize') && !$('copy-prompt') && !!$('return-lead')")
+        try await expect("$('summarize').click(); $('summarize').disabled")
+        try await until("$('summarize').lastChild.textContent.includes(t('Reply received','主会话已回复'))")
+        try await expect("$('setup-collaboration').click(); true")
         try await until("!!$('dispatch-target') && !!$('return-lead')")
         try await expect("$('dispatch-target').hidden && $('dispatch-target').options.length === 2 && document.querySelector('.prompt').textContent.startsWith('$hub ')")
         try await expect("document.querySelector('.prompts .tabs').lastChild.click(); !$('dispatch-target').hidden")

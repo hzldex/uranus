@@ -71,7 +71,7 @@ export function forest(rows) {
   return roots;
 }
 
-export function appServer() {
+export function appServer({ experimentalApi = false } = {}) {
   const child = spawn(
     process.env.SESSION_HUB_CODEX || "codex",
     ["app-server", "--listen", "stdio://"],
@@ -114,6 +114,7 @@ export function appServer() {
   return {
     async start() {
       await request("initialize", {
+        ...(experimentalApi ? { capabilities: { experimentalApi: true } } : {}),
         clientInfo: {
           name: "codex_tree",
           title: "Session tree",

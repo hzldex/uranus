@@ -830,6 +830,13 @@
     .option small {
       margin-top: 3px;
     }
+    .summary-action {
+      background: var(--tint);
+      color: var(--accent);
+    }
+    .option.summary-action:disabled {
+      opacity: 1;
+    }
     .option:disabled {
       opacity: 0.62;
       cursor: default;
@@ -1443,6 +1450,8 @@
           pickChats(r);
         },
       );
+      const children = r.children.filter((child) => !child.agent);
+      if (children.length) summaryAction(r, children);
       choice(
         "enable-skill",
         t("Coordinate chats with $hub", "启用多会话协作"),
@@ -1450,25 +1459,137 @@
           "Use $hub to assign tasks to child chats and track their progress.",
           "用 $hub 给子会话分派任务、查看进度。",
         ),
-        () =>
-          r.children.some((child) => !child.agent)
-            ? collaboration(r)
-            : skillPage(r),
+        () => skillPage(r),
       );
     }
-    async function collaboration(lead, added = []) {
+    function summaryAction(lead, targets) {
+      const ids = targets.map((child) => child.id);
+      const snapshotRevision = revision;
+      const button = choice(
+        "summarize",
+        t("Summarize in the main chat", "让主会话汇总"),
+        t(
+          `Send one read-only request to “${lead.title}” for ${ids.length} child chats.`,
+          `向「${lead.title}」发送一次只读请求，汇总 ${ids.length} 个子会话的进展、卡点和下一步。`,
+        ),
+        async () => {
+          if (button.disabled) return;
+          button.disabled = true;
+          const show = (text) => {
+            button.lastChild.textContent = text;
+          };
+          show(t("Sending…", "正在发送…"));
+          try {
+            const receipt = await request(
+              {
+                id: lead.id,
+                ids,
+                revision: snapshotRevision,
+                language: zh ? "zh" : "en",
+              },
+              "summarize",
+            );
+            if (receipt.state === "wakeFailed") {
+              show(
+                t(
+                  "Queued. Open the main chat to continue.",
+                  "已排队，未能唤醒。请打开主会话继续。",
+                ),
+              );
+              return;
+            }
+            if (receipt.state !== "queued") throw Error("unconfirmed");
+          } catch (error) {
+            const failures = {
+              unsupported: t(
+                "Queue unavailable in this Codex version. Use a prompt instead.",
+                "此版本暂不支持消息队列，可改用提示词。",
+              ),
+              duplicate: t(
+                "A request was just submitted. Check the main chat.",
+                "刚刚已提交过，请查看主会话。",
+              ),
+              queued: t(
+                "Other messages are queued. Open the main chat first.",
+                "主会话有其他排队消息，请先打开查看。",
+              ),
+              stale: t(
+                "Grouping changed. Reopen this menu to refresh.",
+                "会话分组已变化，请重新打开此菜单。",
+              ),
+              invalid: t(
+                "Select a Hub with child chats.",
+                "请先选择有子会话的 Hub。",
+              ),
+            };
+            show(
+              failures[error.message] ||
+                t(
+                  "Delivery uncertain. Check the main chat before retrying.",
+                  "暂时无法确认送达，请先查看主会话，避免重复发送。",
+                ),
+            );
+            return;
+          }
+          show(
+            t(
+              "Queued. Waiting for the main chat…",
+              "已排队，正在等主会话接收…",
+            ),
+          );
+          const until = Date.now() + 90000;
+          while (flow.open && button.isConnected && Date.now() < until) {
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            if (!flow.open || !button.isConnected) return;
+            const result = await request(
+              { id: lead.id },
+              "summaryStatus",
+            ).catch(() => null);
+            if (result?.state === "received")
+              show(
+                t(
+                  "Received. Waiting for a reply…",
+                  "主会话已收到，正在等回复…",
+                ),
+              );
+            if (result?.state === "replied") {
+              show(
+                t(
+                  "Reply received. Open the main chat to read it.",
+                  "主会话已回复，打开主会话查看结果。",
+                ),
+              );
+              return;
+            }
+            if (["ended", "failed"].includes(result?.state)) {
+              show(
+                t(
+                  "The turn ended without a confirmed reply. Check the main chat.",
+                  "本轮已结束，未确认收到回复，请打开主会话查看。",
+                ),
+              );
+              return;
+            }
+          }
+          show(
+            t(
+              "Submitted. Open the main chat to check progress.",
+              "已提交，打开主会话查看最新进度。",
+            ),
+          );
+        },
+      );
+      button.classList.add("summary-action");
+    }
+    function collaboration(lead, added = []) {
       const targets = lead.children.filter(
         (child) => !child.agent && (!added.length || added.includes(child.id)),
       );
-      const title = added.length
-        ? t("Child chats added", "已添加子会话")
-        : t("Work with child chats", "让子会话一起工作");
       step(
-        title,
-        t(
-          `Each chat keeps its history. Send a prompt in “${lead.title}” to check progress or delegate work.`,
-          `每条会话保留自己的记录。在主会话「${lead.title}」里发一条指令，就能查看进度或分派任务。`,
-        ),
+        added.length
+          ? t("Child chats added", "已添加子会话")
+          : t("Work with child chats", "多会话协作"),
+        t(`Main chat: “${lead.title}”`, `主会话「${lead.title}」`),
       );
       if (!lead.hub) {
         flow.append(
@@ -1481,39 +1602,24 @@
         );
         return;
       }
-      const status = element(
-        "p",
-        "",
-        t("Checking Hub Skill…", "正在检查 Hub Skill…"),
-      );
-      flow.append(status);
-      let result;
-      try {
-        result = await request("status", "skill");
-      } catch {}
-      if (!status.isConnected) return;
-      status.remove();
-      if (!result || result.state === "absent") {
-        choice(
-          "setup-collaboration",
-          t("Set up $hub", "设置 $hub"),
-          t(
-            "Install the Skill to see prompts for these chats.",
-            "安装 Skill 后，选择提示词并发到主会话。",
-          ),
-          () => skillPage(lead),
-        );
-        return;
-      }
       if (!targets.length) {
         hubReady(lead);
         return;
       }
-      flow.append(examples(targets));
+      summaryAction(lead, targets);
       linkTo(
         "return-lead",
         t("Open main chat", "打开主会话"),
         "codex://threads/" + lead.id,
+      );
+      choice(
+        "setup-collaboration",
+        t("Task prompts and Skill", "派活提示词与 Skill"),
+        t(
+          "Assign work to a child chat or manage $hub.",
+          "选择子会话分派任务，或管理 $hub。",
+        ),
+        () => skillPage(lead, "status", targets),
       );
     }
     function makeHub(r) {
@@ -1711,7 +1817,7 @@
         );
       return holder;
     }
-    async function skillPage(lead = null, op = "status") {
+    async function skillPage(lead = null, op = "status", targets = null) {
       step(
         t("Hub Skill", "多会话协作"),
         t(
@@ -1734,7 +1840,7 @@
           actionButton(
             "retry-skill",
             t("Retry", "重试"),
-            () => skillPage(lead),
+            () => skillPage(lead, "status", targets),
             "quiet",
           ),
         );
@@ -1769,7 +1875,12 @@
           actionButton(
             "install-skill",
             verb + " v" + version,
-            () => skillPage(lead, state === "absent" ? "install" : "update"),
+            () =>
+              skillPage(
+                lead,
+                state === "absent" ? "install" : "update",
+                targets,
+              ),
             "accent",
           ),
         );
@@ -1786,10 +1897,15 @@
           actionButton(
             "confirm-change",
             title,
-            () => skillPage(lead, command),
+            () => skillPage(lead, command, targets),
             "accent",
           ),
-          actionButton("", t("Cancel", "取消"), () => skillPage(lead), "quiet"),
+          actionButton(
+            "",
+            t("Cancel", "取消"),
+            () => skillPage(lead, "status", targets),
+            "quiet",
+          ),
         );
       };
       if (canRestore && !["newer", "custom"].includes(state))
@@ -1824,7 +1940,9 @@
             ),
           );
         flow.append(
-          examples(lead?.children.filter((child) => !child.agent) || []),
+          examples(
+            targets || lead?.children.filter((child) => !child.agent) || [],
+          ),
         );
         if (lead)
           linkTo(
@@ -2065,8 +2183,8 @@
             : "",
           editable && allLocal
             ? t(
-                "To add more chats later, click the Hub badge next to the main chat.",
-                "以后想再添加子会话，点主会话名称旁的「Hub」即可。",
+                "Click the Hub badge to add chats. Right-click the main chat and choose Work with child chats to request a summary.",
+                "点主会话旁的 Hub 添加子会话。右键主会话，选「多会话协作 → 让主会话汇总」查看进度。",
               )
             : "",
           t(

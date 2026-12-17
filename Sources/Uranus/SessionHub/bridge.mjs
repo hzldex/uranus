@@ -13,6 +13,7 @@ import {
   snapshot,
   writers,
 } from "./codex-tree.js";
+import { summaryService } from "./summary.mjs";
 import { manageSkill } from "./skill-manager.mjs";
 import { createHub } from "./session-hub.js";
 
@@ -92,6 +93,7 @@ const allowed = new Set([
   "restore",
 ]);
 const scope = localScope();
+const summary = summaryService();
 let api, hub;
 const stop = () => {
   api?.close();
@@ -129,12 +131,16 @@ async function dispatch({ method, action }) {
       throw new DesktopError("skill-unavailable");
     }
   }
+  if (method === "summarize" || method === "summaryStatus") {
+    if (!api || !hub) throw new DesktopError("stale");
+    return summary(api.request, hub, method, action);
+  }
   if (method !== "tree" && method !== "archives")
     throw new DesktopError("invalid");
   if (action != null && (method !== "tree" || !allowed.has(action.op)))
     throw new DesktopError("invalid");
   if (!api) {
-    api = appServer();
+    api = appServer({ experimentalApi: true });
     await api.start();
     const cache = new Map();
     const local = createHub(
