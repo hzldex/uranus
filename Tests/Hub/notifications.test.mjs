@@ -136,6 +136,7 @@ test("creation + picker + two additions merge, removed children and grandchildre
   assert.equal(log.sent.length, 1);
   const text = log.sent[0].input[0].text;
   assert.ok(text.startsWith("$hub ") && text.includes(a) && text.includes(c));
+  assert.match(text, /明确同意后再创建/);
   assert.equal(text.split(a).length, 2);
   for (const other of [b, sub, native]) assert.ok(!text.includes(other));
   assert.equal((await service.status(id)).kind, "init");
@@ -152,10 +153,11 @@ test("existing Hub receives one batch, no duplicate on a no-op, explicit reinit 
   assert.equal((await service.status(id)).state, "replied");
   await change({ op: "bind", id: b, parent: null });
   log.skill = false;
-  await service.reinitialize(id, "zh");
+  await service.reinitialize(id, "en");
   await flush();
   assert.equal(log.sent.length, 2);
   const text = log.sent.at(-1).input[0].text;
+  assert.match(text, /explicit approval/);
   assert.ok(
     !text.includes("$hub") &&
       !text.includes(b) &&

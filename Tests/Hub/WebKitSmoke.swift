@@ -21,7 +21,7 @@ final class Fixture: NSObject, WKScriptMessageHandlerWithReply {
         case "skill":
             if data["action"] as? String == "install" { installed = true }
             let state = installed ? "current" : "absent"
-            replyHandler(#"{"value":{"state":"\#(state)","version":"1.0.0"}}"#,nil)
+            replyHandler(#"{"value":{"state":"\#(state)","version":"1.1.0"}}"#,nil)
         case "hubStatus":
             replyHandler(#"{"value":{"state":"replied","kind":"init","skill":true}}"#,nil)
         case "reinitialize":
@@ -107,10 +107,11 @@ struct WebKitSmoke {
         try await expect("$('summarize').click(); $('summarize').disabled")
         try await until("$('summarize').lastChild.textContent.includes(t('Reply received','主会话已回复'))")
         try await expect("$('setup-collaboration').click(); true")
-        try await until("!!$('dispatch-target') && !!$('return-lead')")
-        try await expect("$('dispatch-target').hidden && $('dispatch-target').options.length === 2 && document.querySelector('.prompt').textContent.startsWith('$hub ')")
-        try await expect("document.querySelector('.prompts .tabs').lastChild.click(); !$('dispatch-target').hidden")
-        try await expect("$('dispatch-target').selectedIndex=1; $('dispatch-target').onchange(); document.querySelector('.prompt').textContent.includes('child-02') && !document.querySelector('.prompt').textContent.includes('child-01')")
+        try await until("!!$('copy-prompt') && !!$('return-lead')")
+        try await expect("!document.querySelector('#flow select') && $('return-lead').href==='codex://threads/lead'")
+        try await expect("[...document.querySelectorAll('.prompts .tabs button')].find(b=>b.textContent===t('New topic','新方向')).click(); document.querySelector('.prompt').textContent.includes(t('wait for my approval','我同意后再建'))")
+        try await expect("[...document.querySelectorAll('.prompts .tabs button')].every(tab=>{tab.click();const text=document.querySelector('.prompt').textContent;return text.startsWith('$hub ') && !/child-01|child-02|Existing|Other/.test(text)})")
+        try await expect("document.querySelector('.prompt').textContent.startsWith('$hub todo') && !$('dispatch-target')")
         try await expect("$('flow').close();window.enableDock();window.enableDock();document.querySelectorAll('#return-projects').length === 1")
         try await expect("window.dockSelect('worker'); !!$('worker')?.closest('.row').classList.contains('current')")
         try await expect("window.dockHover([20,80]);window.dockHover(null);document.querySelector('#pinned .branch').click();!!document.querySelector('#pinned a[data-chat=worker]')")

@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 const source = fileURLToPath(new URL("./Skill/hub/", import.meta.url));
 const payload = ["SKILL.md", "agents/openai.yaml", "scripts/hub.mjs"];
 const marker = ".uranus-hub.json";
-const version = "1.0.0";
+const version = "1.1.0";
 function stat(path) {
   try {
     return lstatSync(path);

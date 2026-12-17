@@ -1620,8 +1620,8 @@
         "enable-skill",
         t("Coordinate chats with $hub", "启用多会话协作"),
         t(
-          "Use $hub to assign tasks to child chats and track their progress.",
-          "用 $hub 给子会话分派任务、查看进度。",
+          "Describe your goal. The Hub coordinates the work and reports back.",
+          "告诉主会话你想做什么，让它安排分工、汇总结果。",
         ),
         () => skillPage(r),
       );
@@ -1780,12 +1780,12 @@
       );
       choice(
         "setup-collaboration",
-        t("Task prompts and Skill", "派活提示词与 Skill"),
+        t("How to delegate", "怎么让 Hub 分工"),
         t(
-          "Assign work to a child chat or manage $hub.",
-          "选择子会话分派任务，或管理 $hub。",
+          "See how to ask the main chat to investigate, plan or check progress.",
+          "看看怎么让主会话排查问题、拆分任务、跟进进度。",
         ),
-        () => skillPage(lead, "status", targets),
+        () => skillPage(lead),
       );
       flow.append(retry);
     }
@@ -1879,42 +1879,49 @@
       );
     const prompts = [
       [
-        t("Start", "初始化"),
+        t("Investigate", "排查问题"),
         t(
-          "$hub Make this chat the Hub for my project and list its current tasks.",
-          "$hub 把这条会话设为项目的主会话，列出目前的分工和待办。",
+          "$hub The page says “Saved”, but my changes disappear when I refresh. Route this to the right child chat and report the cause and a suggested fix.",
+          "$hub 页面提示保存成功，刷新后内容却没变。帮我安排排查，查清原因后告诉我怎么修。",
         ),
       ],
       [
-        t("Build", "开发"),
+        t("Plan", "拆分任务"),
         t(
-          "$hub Create separate chats for front end, API and testing. Start by agreeing on scope and interfaces. Report dependencies and blockers.",
-          "$hub 为前端、后端和测试各创建一个独立子会话。先明确接口和分工，汇总依赖和阻塞点。",
+          "$hub We need to add password reset. Break it down, assign the work to existing chats and tell me which tasks can run in parallel.",
+          "$hub 登录页要加「忘记密码」。帮我拆分任务，按现有分工派下去，再列一下哪些任务能并行。",
+        ),
+      ],
+      [
+        t("Follow up", "跟进验证"),
+        t(
+          "$hub Ask whoever handled the last save issue to check whether the fix holds after refreshing and signing in again. Summarize the results here.",
+          "$hub 上次的保存问题修好了吗？请沿用之前的分工，验证刷新和重新登录这两种情况，把结果汇总给我。",
         ),
       ],
       [
         t("Research", "调研"),
         t(
-          "$hub Create two independent chats for technical feasibility and user needs. Summarize evidence, risks and open questions.",
-          "$hub 创建两个独立子会话，分别调研技术可行性和用户需求。汇总证据、风险和待确认项。",
+          "$hub Should we offer sign-in links by email? Organize the research and compare user experience, implementation effort and risks.",
+          "$hub 登录页要不要支持邮箱链接登录？帮我安排调研，从使用体验、开发成本和风险三个方面给个建议。",
         ),
       ],
       [
-        t("Triage", "日常排查"),
+        t("New topic", "新方向"),
         t(
-          "$hub Create one ordinary triage child chat and reuse it for miscellaneous investigations. Keep each issue separate.",
-          "$hub 创建一个普通的杂项排查子会话，后续没有明确归属的排查复用它。每个问题单独记录。",
+          "$hub I want to start tracking sign-in success rates. Check whether an existing chat covers this. If it needs a new chat, suggest a name, scope and first task, then wait for my approval before creating it.",
+          "$hub 我想持续跟踪登录成功率。看看现有分工能不能覆盖，如果值得单开一个子会话，先给我建议，我同意后再建。",
         ),
       ],
       [
-        t("Progress", "进度"),
+        t("Progress", "看进度"),
         t(
-          "$hub todo. Summarize new progress, blockers and pending decisions. Do not dispatch.",
-          "$hub todo，汇总新进展、阻塞和待决策事项，只读不派活。",
+          "$hub todo What changed today, what is blocked, and what needs my decision?",
+          "$hub todo 今天有哪些进展？还有什么卡点，哪些事需要我拍板？",
         ),
       ],
     ];
-    function examples(targets = []) {
+    function examples() {
       const holder = element("div", "prompts");
       const tabs = element("div", "tabs"),
         text = element("p", "prompt");
@@ -1935,42 +1942,10 @@
         },
         "accent",
       );
-      const select = element("select", "");
-      select.hidden = true;
-      select.id = "dispatch-target";
-      select.setAttribute(
-        "aria-label",
-        t("Choose a child chat", "选择要派活的子会话"),
-      );
-      for (const child of targets)
-        select.add(
-          new Option(child.title + " · " + child.id.slice(-8), child.id),
-        );
-      const entries = targets.length
-        ? [
-            [
-              t("Check progress", "先看进度"),
-              t(
-                "$hub Read the latest progress in this Hub’s existing child chats. Summarize each chat’s work, blockers and next step. Do not send messages.",
-                "$hub 请读取这个 Hub 下已有子会话的最近进展，按会话列出分工、卡点和下一步。这次只汇总，不派活。",
-              ),
-            ],
-            [
-              t("Assign a task", "派个任务"),
-              () =>
-                t(
-                  `$hub Send one request to the direct child with ID ${select.value}. Ask it to list the remaining checks for its current task. Wait for its reply and summarize it here.`,
-                  `$hub 请向当前 Hub 下 ID 为 ${select.value} 的子会话发一条任务，让它列出当前工作还缺哪些验证。等它回复后，在这里汇总。`,
-                ),
-            ],
-          ]
-        : prompts;
-      for (const [name, prompt] of entries) {
+      for (const [name, prompt] of prompts) {
         const tab = actionButton("", name, () => {
-          select.hidden = typeof prompt !== "function";
-          const content = select.hidden ? prompt : prompt();
-          selectedPrompt = content;
-          text.textContent = content;
+          selectedPrompt = prompt;
+          text.textContent = prompt;
           for (const b of tabs.children)
             b.setAttribute("aria-pressed", String(b === tab));
           copy.textContent = t("Copy prompt", "复制提示词");
@@ -1978,31 +1953,15 @@
         tabs.append(tab);
       }
       tabs.firstChild.click();
-      holder.append(tabs);
-      if (targets.length) {
-        select.onchange = () => tabs.lastChild.click();
-        holder.append(select);
-      }
-      holder.append(text, copy);
-      if (targets.length)
-        holder.append(
-          element(
-            "p",
-            "",
-            t(
-              "Copy the prompt, open the main chat, then paste and send it.",
-              "复制提示词，打开主会话，粘贴后发送。",
-            ),
-          ),
-        );
+      holder.append(tabs, text, copy);
       return holder;
     }
-    async function skillPage(lead = null, op = "status", targets = null) {
+    async function skillPage(lead = null, op = "status") {
       step(
         t("Hub Skill", "多会话协作"),
         t(
-          "Use $hub in the main chat to assign tasks. Send $hub todo to see progress.",
-          "在主会话里用 $hub 分派任务，发送「$hub todo」查看进度。",
+          "Describe your goal. The Hub assigns work to existing chats and asks before creating a chat for a new topic.",
+          "直接告诉主会话你想做什么。Hub 会按已有分工安排任务，遇到新方向会先问你要不要单开会话。",
         ),
       );
       const status = element("p", "skill-status", t("Checking…", "检测中…"));
@@ -2020,7 +1979,7 @@
           actionButton(
             "retry-skill",
             t("Retry", "重试"),
-            () => skillPage(lead, "status", targets),
+            () => skillPage(lead),
             "quiet",
           ),
         );
@@ -2055,12 +2014,7 @@
           actionButton(
             "install-skill",
             verb + " v" + version,
-            () =>
-              skillPage(
-                lead,
-                state === "absent" ? "install" : "update",
-                targets,
-              ),
+            () => skillPage(lead, state === "absent" ? "install" : "update"),
             "accent",
           ),
         );
@@ -2077,15 +2031,10 @@
           actionButton(
             "confirm-change",
             title,
-            () => skillPage(lead, command, targets),
+            () => skillPage(lead, command),
             "accent",
           ),
-          actionButton(
-            "",
-            t("Cancel", "取消"),
-            () => skillPage(lead, "status", targets),
-            "quiet",
-          ),
+          actionButton("", t("Cancel", "取消"), () => skillPage(lead), "quiet"),
         );
       };
       if (canRestore && !["newer", "custom"].includes(state))
@@ -2119,11 +2068,7 @@
               ),
             ),
           );
-        flow.append(
-          examples(
-            targets || lead?.children.filter((child) => !child.agent) || [],
-          ),
-        );
+        flow.append(examples());
         if (lead)
           linkTo(
             "return-lead",
