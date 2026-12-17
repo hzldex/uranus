@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   mac:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
@@ -39,6 +39,7 @@ jobs:
           for resource in tree.html codex-tree.js session-hub.js package.json bridge.mjs; do
             test -s "$app/Contents/Resources/SessionHub/$resource"
           done
+          lipo -verify_arch arm64 "$app/Contents/MacOS/Uranus"
           codesign --force --sign - "$app"
           codesign --verify --strict "$app"
           ditto -c -k --keepParent "$app" Uranus-Hub-macOS-arm64.zip
