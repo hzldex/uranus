@@ -1464,16 +1464,18 @@
       const r = flatten(rows).find(
         (row) => row.id === info?.current && !row.agent,
       );
-      current.lastChild.textContent =
-        r?.title ||
-        t(
+      if (!r) {
+        current.lastChild.textContent = t(
           "Open a saved chat in Codex or choose from history.",
           "请先在 Codex 打开已保存的会话，或从历史记录选择。",
         );
-      if (r) {
-        current.disabled = false;
-        current.onclick = () => makeHub(r);
+        return;
       }
+      current.textContent = r.hub
+        ? t(`Manage Hub “${r.title}”`, `管理 Hub「${r.title}」`)
+        : t(`Convert “${r.title}” to a Hub`, `将「${r.title}」转换为 Hub`);
+      current.disabled = false;
+      current.onclick = () => makeHub(r);
     }
     window.newChatFailed = () =>
       notice(
