@@ -1,0 +1,42 @@
+name: Session Hub preview
+on:
+  push:
+    branches: [feat/session-hub]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Run isolated Session Hub tests
+        run: node --test Tests/Hub/*.test.mjs
+      - name: Build macOS app and check Swift package
+        run: |
+          zsh scripts/bundle.sh
+          swift build
+      - name: Package a separate Apple Silicon preview
+        run: |
+          set -euo pipefail
+          mv build/Uranus.app "build/Uranus Hub.app"
+          app="build/Uranus Hub.app"
+          plist="$app/Contents/Info.plist"
+          plutil -replace CFBundleIdentifier -string io.github.hzldex.uranus.hub "$plist"
+          plutil -replace CFBundleName -string "Uranus Hub" "$plist"
+          plutil -replace CFBundleDisplayName -string "Uranus Hub" "$plist"
+          for resource in tree.html codex-tree.js session-hub.js package.json bridge.mjs; do
+            test -s "$app/Contents/Resources/SessionHub/$resource"
+          done
+          codesign --force --sign - "$app"
+          codesign --verify --strict "$app"
+          ditto -c -k --keepParent "$app" Uranus-Hub-macOS-arm64.zip
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: Uranus-Hub-macOS-arm64
+          path: Uranus-Hub-macOS-arm64.zip
+          retention-days: 14
+          if-no-files-found: error

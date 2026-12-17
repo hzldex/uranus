@@ -425,6 +425,10 @@ final class StatusBarController: NSObject, NSWindowDelegate {
 
         menu.addItem(.separator())
 
+        let hub = NSMenuItem(title: "Session Hub · 会话树", action: #selector(menuOpenHub), keyEquivalent: "")
+        hub.target = self
+        menu.addItem(hub)
+
         let chromeRunning = controller.isClaudeChromeRunning
         let chromeItem = NSMenuItem(
             title: chromeRunning ? "● 美区登录 Chrome（聚焦）" : "○ 美区登录 Chrome（Claude）",
@@ -500,6 +504,10 @@ final class StatusBarController: NSObject, NSWindowDelegate {
 
     @objc private func menuToggleLoginItem() {
         controller.toggleLoginItem()
+    }
+
+    @objc private func menuOpenHub() {
+        openPanel(initialRoute: .sessionHub)
     }
 
     @objc private func menuOpenSettings() {

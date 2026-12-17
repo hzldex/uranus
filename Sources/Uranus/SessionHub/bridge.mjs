@@ -1,0 +1,147 @@
+// JSON lines over the app's private pipes. No HTTP endpoint or arbitrary RPC.
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import {
+  appServer,
+  archivedIndex,
+  desktopHub,
+  DesktopError,
+  forest,
+  options,
+  snapshot,
+  writers,
+} from "./codex-tree.js";
+import { createHub } from "./session-hub.js";
+
+function localScope() {
+  // Use the existing companion layout if present. Never execute configuration
+  // commands or copy its environment into the Codex process.
+  const config = join(
+    homedir(),
+    ".local/share/codex-session-hub/plugins/session-hub/.mcp.json",
+  );
+  try {
+    const saved = JSON.parse(readFileSync(config, "utf8")).mcpServers?.[
+      "session-hub"
+    ]?.args;
+    const args = Array.isArray(saved) ? saved.slice(1) : [];
+    if (
+      args.length &&
+      args.length % 2 === 0 &&
+      args.every(
+        (v, i) =>
+          typeof v === "string" && (i % 2 || v === "--id" || v === "--cwd"),
+      )
+    )
+      return options([...args, "--all-local", "--live"]);
+  } catch {
+    /* A standalone install needs no companion. */
+  }
+  return options(["--all-local", "--live"]);
+}
+
+// Older app versions store local project assignments outside thread/list.
+// Limit field selection to project metadata for the visible chats.
+async function labelProjects(view) {
+  let db;
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const home = process.env.CODEX_HOME || join(homedir(), ".codex");
+    db = new DatabaseSync(join(home, ".codex-global-state.sqlite"), {
+      readOnly: true,
+    });
+    const get = db.prepare("SELECT value FROM settings WHERE key = ?");
+    const read = (key) => JSON.parse(get.get(key)?.value ?? "null");
+    const projects = read("local-projects") || {};
+    const assignments = read("thread-project-assignments") || {};
+    const order = read("project-order") || [];
+    const loose = new Set(read("projectless-thread-ids") || []);
+    for (const row of view.rows) {
+      if (loose.has(row.id)) {
+        row.project = "unassigned";
+        row.projectName = "";
+        row.rank = 9999;
+        continue;
+      }
+      const key = assignments[row.id]?.projectId || row.project;
+      if (key && typeof projects[key]?.name === "string") {
+        row.project = key;
+        row.projectName = projects[key].name;
+        row.rank = order.includes(key) ? order.indexOf(key) : 1000;
+      }
+    }
+  } catch {
+    /* Folder basenames remain available without SQLite. */
+  } finally {
+    db?.close();
+  }
+}
+
+const allowed = new Set([
+  "fold",
+  "pin",
+  "pinProject",
+  "bind",
+  "reset",
+  "setHub",
+  "addChildren",
+  "archive",
+  "restore",
+]);
+const scope = localScope();
+let api, hub;
+const stop = () => {
+  api?.close();
+  api = hub = undefined;
+};
+process.once("SIGTERM", () => {
+  stop();
+  process.exit(0);
+});
+process.stdout.on("error", () => {
+  stop();
+  process.exit(0);
+});
+
+async function dispatch({ method, action }) {
+  if (method !== "tree" && method !== "archives")
+    throw new DesktopError("invalid");
+  if (action != null && (method !== "tree" || !allowed.has(action.op)))
+    throw new DesktopError("invalid");
+  if (!api) {
+    api = appServer();
+    await api.start();
+    const cache = new Map();
+    const local = createHub(
+      scope,
+      async (extra) =>
+        snapshot(api.request, scope, cache, extra, await writers()),
+      forest,
+    );
+    hub = desktopHub(local, api.request);
+  }
+  if (method === "archives") return archivedIndex(api.request);
+  const view = await hub(action ?? undefined);
+  await labelProjects(view);
+  return view;
+}
+try {
+  for await (const line of createInterface({ input: process.stdin })) {
+    try {
+      if (Buffer.byteLength(line) > 65536) throw new DesktopError("invalid");
+      const value = await dispatch(JSON.parse(line));
+      process.stdout.write(JSON.stringify({ value }) + "\n");
+    } catch (error) {
+      if (!(error instanceof DesktopError)) stop();
+      process.stdout.write(
+        JSON.stringify({
+          error: error instanceof DesktopError ? error.message : "failed",
+        }) + "\n",
+      );
+    }
+  }
+} finally {
+  stop();
+}
