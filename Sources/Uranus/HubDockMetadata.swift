@@ -184,7 +184,7 @@ enum HubAccessibility {
 
     // The image lightbox is a viewport-sized web dialog in the existing
     // window. Chromium exposes role=dialog as AXGroup + AXApplicationDialog.
-    // Never inspect labels, image URLs or conversation text.
+    // Geometry fallback for viewers with no recognizable toolbar.
     static func coversWindow(role: String, subrole: String?, modal: Bool,
                              rect: CGRect, window: CGRect) -> Bool {
         guard role == "AXDialog" || role == "AXSheet" ||
@@ -224,20 +224,60 @@ enum HubAccessibility {
         }
     }
 
-    static func previewSignals(pid: pid_t, window: CGRect) -> (Bool?, HubPreviewState.Sidebar) {
+    static func viewerLabel(_ label: String) -> Bool {
+        switch label {
+        case "Close viewer", "Close image preview", "关闭查看器", "关闭图片预览",
+             "關閉檢視器", "關閉圖像預覽": return true
+        default: return false
+        }
+    }
+
+    struct PreviewProbe {
+        var visible: Bool?
+        var sidebar: HubPreviewState.Sidebar = .unknown
+        var reason: String = "none"
+    }
+
+    static func previewSignals(pid: pid_t, window: CGRect, debug: Bool) -> PreviewProbe {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.05)
         func hit(_ x: CGFloat, _ y: CGFloat) -> AXUIElement? {
             var element: AXUIElement?
-            guard AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &element) == .success else { return nil }
+            if AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &element) == .success,
+               let element, attr(element, "AXRole") as? String != "AXWindow" { return element }
+            // Some Electron builds return only the window from the app-level
+            // hit test. Accept a system hit only after checking its process.
+            let system = AXUIElementCreateSystemWide()
+            var owner: pid_t = 0
+            guard AXUIElementCopyElementAtPosition(system, Float(x), Float(y), &element) == .success,
+                  let element, AXUIElementGetPid(element, &owner) == .success, owner == pid else { return nil }
             return element
         }
-        func button(at x: CGFloat, y: CGFloat) -> CGRect? {
-            guard var node = hit(x, y) else { return nil }
+        let focus = attr(app, "AXFocusedUIElement")
+        let focused: AXUIElement? = focus.flatMap {
+            guard CFGetTypeID($0) == AXUIElementGetTypeID() else { return nil }
+            return ($0 as! AXUIElement)
+        }
+        // Compare only the accessible name of a button. Never read text fields,
+        // the image description or the chat. Only the match leaves this scope.
+        func viewerClose(_ node: AXUIElement) -> Bool {
+            guard attr(node, "AXRole") as? String == "AXButton" else { return false }
+            for key in ["AXDescription", "AXTitle", "AXHelp"] {
+                if let label = attr(node, key) as? String, viewerLabel(label) { return true }
+            }
+            return false
+        }
+        let corner = hit(window.maxX - 24, window.minY + 24)
+        if let focused, viewerClose(focused),
+           let frame = geometry(focused), window.contains(CGPoint(x: frame.midX, y: frame.midY)) {
+            return PreviewProbe(visible: true, reason: "focusedClose")
+        }
+        func button(_ start: AXUIElement?) -> AXUIElement? {
+            guard var node = start else { return nil }
             for _ in 0..<5 {
                 guard let role = attr(node, "AXRole") as? String else { break }
                 if ["AXButton", "AXMenuButton", "AXPopUpButton", "AXLink", "AXComboBox"].contains(role) {
-                    return geometry(node)
+                    return node
                 }
                 if ["AXWebArea", "AXWindow", "AXApplication"].contains(role) { break }
                 guard let parent = attr(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
@@ -245,12 +285,16 @@ enum HubAccessibility {
             }
             return nil
         }
-        if let close = button(at: window.maxX - 24, y: window.minY + 24),
+        let closeNode = button(corner)
+        if let closeNode, viewerClose(closeNode) {
+            return PreviewProbe(visible: true, reason: "cornerClose")
+        }
+        if let close = closeNode.flatMap(geometry),
            (20...58).contains(close.height),
-           let download = button(at: close.midX - 1.2 * close.height, y: close.midY),
-           let zoom = button(at: download.minX - 0.8 * close.height, y: close.midY),
+           let download = button(hit(close.midX - 1.2 * close.height, close.midY)).flatMap(geometry),
+           let zoom = button(hit(download.minX - 0.8 * close.height, close.midY)).flatMap(geometry),
            previewToolbar(close: close, download: download, zoom: zoom, window: window) {
-            return (true, .unknown)
+            return PreviewProbe(visible: true, reason: "toolbar")
         }
         // Sample outside our panel, at the native new-chat and account rows.
         // Modal backdrops sometimes expose only a generic group or web area.
@@ -267,35 +311,42 @@ enum HubAccessibility {
                min(a.width, b.width) >= window.width * 0.85 { return .covered }
             return .unknown
         }
-        let keys = ["AXRole", "AXSubrole", "AXModal", "AXParent"] as CFArray
         func containsDialog(_ start: AXUIElement) -> Bool? {
             var node = start
             for _ in 0..<22 {
-                var values: CFArray?
-                guard AXUIElementCopyMultipleAttributeValues(node, keys, [], &values) == .success,
-                      let fields = values as? [Any], fields.count == 4,
-                      let role = fields[0] as? String else { return nil }
+                guard let role = attr(node, "AXRole") as? String else { return nil }
                 if ["AXWebArea", "AXWindow", "AXApplication"].contains(role) { return false }
-                let modal = fields[2] as? Bool == true
-                let subrole = fields[1] as? String
-                if role == "AXDialog" || role == "AXSheet" || (role == "AXGroup" && (modal || subrole != nil)),
-                   let rect = geometry(node),
-                   coversWindow(role: role, subrole: subrole, modal: modal, rect: rect, window: window) {
-                    return true
+                if ["AXGroup", "AXDialog", "AXSheet"].contains(role) {
+                    let subrole = attr(node, "AXSubrole") as? String
+                    let modal = attr(node, "AXModal") as? Bool == true
+                    if (modal || subrole != nil || role != "AXGroup"), let rect = geometry(node),
+                       coversWindow(role: role, subrole: subrole, modal: modal, rect: rect, window: window) {
+                        return true
+                    }
                 }
-                guard CFGetTypeID(fields[3] as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
-                node = fields[3] as! AXUIElement
+                guard let parent = attr(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() else { return nil }
+                node = parent as! AXUIElement
             }
             return nil
         }
-        // The backdrop can ignore pointer events, and zooming can move the
-        // focused control. Check both paths without traversing the whole tree.
         let anchors = sidebar()
-        let center = hit(window.midX, window.midY).flatMap(containsDialog)
-        if center == true { return (true, anchors) }
-        if let focus = attr(app, "AXFocusedUIElement"), CFGetTypeID(focus) == AXUIElementGetTypeID(),
-           let focused = containsDialog(focus as! AXUIElement), focused { return (true, anchors) }
-        return (center, anchors)
+        let middle = hit(window.midX, window.midY)
+        let center = middle.flatMap(containsDialog)
+        if center == true || focused.flatMap(containsDialog) == true {
+            return PreviewProbe(visible: true, sidebar: anchors, reason: "dialog")
+        }
+        var probe = PreviewProbe(visible: center, sidebar: anchors)
+        if debug {
+            func describe(_ node: AXUIElement?) -> String {
+                guard let node, let role = attr(node, "AXRole") as? String else { return "missing" }
+                guard let frame = geometry(node) else { return role }
+                return role + "-" + String(Int(frame.width)) + "x" + String(Int(frame.height))
+            }
+            probe.reason = [describe(focused), describe(corner), describe(middle),
+                            describe(hit(window.minX + 48, window.minY + 115)),
+                            describe(hit(window.minX + 48, window.maxY - 22))].joined(separator: "/")
+        }
+        return probe
     }
 
     // Inspect only control roles, bounds and expanded state in the target app.

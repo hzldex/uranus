@@ -46,6 +46,10 @@ struct DockSmoke {
                                                        zoom: zoom.offsetBy(dx: 0, dy: 80), window: host))
         precondition(!HubAccessibility.previewToolbar(close: closeButton, download: download,
                                                        zoom: download.offsetBy(dx: -38, dy: 0), window: host))
+        precondition(HubAccessibility.viewerLabel("Close viewer"))
+        precondition(HubAccessibility.viewerLabel("关闭图片预览"))
+        precondition(!HubAccessibility.viewerLabel("Close"))
+        precondition(!HubAccessibility.viewerLabel("Download image"))
         var preview = HubPreviewState()
         preview.observe(true)
         preview.observe(false)
