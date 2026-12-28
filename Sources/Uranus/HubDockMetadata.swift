@@ -197,9 +197,76 @@ enum HubAccessibility {
         return overlap.width >= window.width * 0.9 && overlap.height >= window.height * 0.84
     }
 
-    static func hasPreview(pid: pid_t, window: CGRect) -> Bool? {
+    // The global viewer has a close button, download button and zoom menu
+    // in the title bar. Validate a row of distinct controls, not their labels.
+    static func previewToolbar(close: CGRect, download: CGRect, zoom: CGRect, window: CGRect) -> Bool {
+        let scale = close.height / 32
+        guard (0.65...1.8).contains(scale),
+              abs(window.maxX - close.midX - 24 * scale) <= 9,
+              abs(close.midY - window.minY - 24 * scale) <= 9,
+              abs(close.width - close.height) <= 6,
+              abs(download.width - close.width) <= 6,
+              (36 * scale...160 * scale).contains(zoom.width) else { return false }
+        for button in [download, zoom] {
+            if abs(button.midY - close.midY) > 4 || abs(button.height - close.height) > 6 { return false }
+        }
+        return (-1...16).contains(close.minX - download.maxX) &&
+               (-1...16).contains(download.minX - zoom.maxX)
+    }
+
+    // Electron may expose only the native window until an assistive client
+    // requests the web accessibility tree. Scope the request to this process.
+    static func enableWebAccessibility(pid: pid_t) {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.05)
+        if attr(app, "AXManualAccessibility") as? Bool != true {
+            AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+        }
+    }
+
+    static func previewSignals(pid: pid_t, window: CGRect) -> (Bool?, HubPreviewState.Sidebar) {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        func hit(_ x: CGFloat, _ y: CGFloat) -> AXUIElement? {
+            var element: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &element) == .success else { return nil }
+            return element
+        }
+        func button(at x: CGFloat, y: CGFloat) -> CGRect? {
+            guard var node = hit(x, y) else { return nil }
+            for _ in 0..<5 {
+                guard let role = attr(node, "AXRole") as? String else { break }
+                if ["AXButton", "AXMenuButton", "AXPopUpButton", "AXLink", "AXComboBox"].contains(role) {
+                    return geometry(node)
+                }
+                if ["AXWebArea", "AXWindow", "AXApplication"].contains(role) { break }
+                guard let parent = attr(node, "AXParent"), CFGetTypeID(parent) == AXUIElementGetTypeID() else { break }
+                node = parent as! AXUIElement
+            }
+            return nil
+        }
+        if let close = button(at: window.maxX - 24, y: window.minY + 24),
+           (20...58).contains(close.height),
+           let download = button(at: close.midX - 1.2 * close.height, y: close.midY),
+           let zoom = button(at: download.minX - 0.8 * close.height, y: close.midY),
+           previewToolbar(close: close, download: download, zoom: zoom, window: window) {
+            return (true, .unknown)
+        }
+        // Sample outside our panel, at the native new-chat and account rows.
+        // Modal backdrops sometimes expose only a generic group or web area.
+        func sidebar() -> HubPreviewState.Sidebar {
+            let x = window.minX + 48
+            guard let top = hit(x, window.minY + 115), let bottom = hit(x, window.maxY - 22),
+                  let a = geometry(top), let b = geometry(bottom) else { return .unknown }
+            if a.height > 0 && b.height > 0 && a.height < 66 && b.height < 66 { return .controls }
+            guard let topRole = attr(top, "AXRole") as? String, let bottomRole = attr(bottom, "AXRole") as? String,
+                  !["AXWindow", "AXApplication"].contains(topRole),
+                  !["AXWindow", "AXApplication"].contains(bottomRole) else { return .unknown }
+            if a.intersection(window).height >= window.height * 0.8 &&
+               b.intersection(window).height >= window.height * 0.8 &&
+               min(a.width, b.width) >= window.width * 0.85 { return .covered }
+            return .unknown
+        }
         let keys = ["AXRole", "AXSubrole", "AXModal", "AXParent"] as CFArray
         func containsDialog(_ start: AXUIElement) -> Bool? {
             var node = start
@@ -223,16 +290,12 @@ enum HubAccessibility {
         }
         // The backdrop can ignore pointer events, and zooming can move the
         // focused control. Check both paths without traversing the whole tree.
-        var hit: AXUIElement?
-        var center: Bool?
-        if AXUIElementCopyElementAtPosition(app, Float(window.midX), Float(window.midY), &hit) == .success,
-           let hit {
-            center = containsDialog(hit)
-            if center == true { return true }
-        }
+        let anchors = sidebar()
+        let center = hit(window.midX, window.midY).flatMap(containsDialog)
+        if center == true { return (true, anchors) }
         if let focus = attr(app, "AXFocusedUIElement"), CFGetTypeID(focus) == AXUIElementGetTypeID(),
-           let focused = containsDialog(focus as! AXUIElement) { return focused }
-        return center
+           let focused = containsDialog(focus as! AXUIElement), focused { return (true, anchors) }
+        return (center, anchors)
     }
 
     // Inspect only control roles, bounds and expanded state in the target app.

@@ -36,6 +36,16 @@ struct DockSmoke {
         precondition(!covers("AXGroup", "AXApplicationDialog", viewport.offsetBy(dx: 1728, dy: 0)))
         precondition(!covers("AXDialog", nil, original))
         precondition(!covers("AXDialog", nil, viewport.insetBy(dx: 180, dy: 100)))
+        // Retina screenshot coordinates in logical points, translated to the host.
+        let closeButton = CGRect(x: host.maxX - 40, y: host.minY + 8, width: 32, height: 32)
+        let download = closeButton.offsetBy(dx: -38, dy: 0)
+        let zoom = CGRect(x: host.maxX - 140, y: host.minY + 8, width: 56, height: 32)
+        precondition(HubAccessibility.previewToolbar(close: closeButton, download: download, zoom: zoom, window: host))
+        precondition(!HubAccessibility.previewToolbar(close: closeButton, download: closeButton, zoom: zoom, window: host))
+        precondition(!HubAccessibility.previewToolbar(close: closeButton, download: download,
+                                                       zoom: zoom.offsetBy(dx: 0, dy: 80), window: host))
+        precondition(!HubAccessibility.previewToolbar(close: closeButton, download: download,
+                                                       zoom: download.offsetBy(dx: -38, dy: 0), window: host))
         var preview = HubPreviewState()
         preview.observe(true)
         preview.observe(false)
@@ -51,6 +61,16 @@ struct DockSmoke {
         for _ in 0..<5 { preview.observe(nil) }
         precondition(!preview.visible)
 
+        preview.observe(false, sidebar: .covered)
+        precondition(!preview.visible)
+        preview.observe(false, sidebar: .controls)
+        preview.observe(nil, sidebar: .unknown)
+        precondition(!preview.visible)
+        preview.observe(false, sidebar: .covered)
+        precondition(preview.visible)
+        preview.observe(false, sidebar: .controls)
+        preview.observe(false, sidebar: .controls)
+        precondition(!preview.visible)
         var overlays = HubDockOverlays()
         func step(_ x: CGFloat,_ y: CGFloat,_ release: Bool = false, escape: Bool = false) -> CGFloat {
             overlays.update(point: CGPoint(x:x,y:y), width:417,height:1050,bottom:46,rows:1,total:8,

@@ -111,6 +111,7 @@ final class SessionHubDock: NSObject, ObservableObject {
     private var probePending = false
     private var preview = HubPreviewState()
     private var previewPending = false
+    private var accessibilityPID: pid_t?
     private var nextPreview: TimeInterval = 0
     private var lastRelease: UInt32 = 0
     private var backgroundPinned = false
@@ -464,15 +465,18 @@ final class SessionHubDock: NSObject, ObservableObject {
         if released { nextPreview = 0 }
         guard !previewPending, now >= nextPreview else { return }
         previewPending = true
+        let configure = accessibilityPID != host.pid
+        accessibilityPID = host.pid
         nextPreview = now + (released || preview.visible ? 0.12 : 0.6)
         Task { @MainActor in
             let result = await Task.detached(priority: .utility) {
-                HubAccessibility.hasPreview(pid: host.pid, window: host.bounds)
+                if configure { HubAccessibility.enableWebAccessibility(pid: host.pid) }
+                return HubAccessibility.previewSignals(pid: host.pid, window: host.bounds)
             }.value
             previewPending = false
             guard enabled, trusted, self.host == host else { return }
             let wasVisible = preview.visible
-            preview.observe(result)
+            preview.observe(result.0, sidebar: result.1)
             if preview.visible != wasVisible {
                 nextSync = 0
                 nextPreview = 0
