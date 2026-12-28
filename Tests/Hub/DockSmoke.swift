@@ -24,6 +24,33 @@ struct DockSmoke {
         precondition(manual.inset == 20 && manual.top == layout.top)
         let badge = HubDockLayout.badge(original)
         precondition(badge.origin.y == original.maxY + 4)
+        let viewport = CGRect(x: 96, y: 38, width: 1728, height: 1012)
+        func covers(_ role: String, _ subrole: String?, _ rect: CGRect, modal: Bool = false) -> Bool {
+            HubAccessibility.coversWindow(role: role, subrole: subrole, modal: modal, rect: rect, window: host)
+        }
+        precondition(covers("AXGroup", "AXApplicationDialog", viewport))
+        precondition(covers("AXDialog", nil, host))
+        precondition(covers("AXGroup", nil, viewport, modal: true))
+        precondition(!covers("AXGroup", nil, host))
+        precondition(!covers("AXImage", nil, host))
+        precondition(!covers("AXGroup", "AXApplicationDialog", viewport.offsetBy(dx: 1728, dy: 0)))
+        precondition(!covers("AXDialog", nil, original))
+        precondition(!covers("AXDialog", nil, viewport.insetBy(dx: 180, dy: 100)))
+        var preview = HubPreviewState()
+        preview.observe(true)
+        preview.observe(false)
+        precondition(preview.visible)
+        preview.observe(true)
+        preview.observe(nil)
+        precondition(preview.visible)
+        preview.observe(true)
+        preview.observe(false)
+        preview.observe(false)
+        precondition(!preview.visible)
+        preview.observe(true)
+        for _ in 0..<5 { preview.observe(nil) }
+        precondition(!preview.visible)
+
         var overlays = HubDockOverlays()
         func step(_ x: CGFloat,_ y: CGFloat,_ release: Bool = false, escape: Bool = false) -> CGFloat {
             overlays.update(point: CGPoint(x:x,y:y), width:417,height:1050,bottom:46,rows:1,total:8,

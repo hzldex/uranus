@@ -168,6 +168,73 @@ struct HubRouteReader {
 }
 
 enum HubAccessibility {
+    private static func attr(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+        return value
+    }
+    private static func geometry(_ element: AXUIElement) -> CGRect? {
+        guard let pos = attr(element, "AXPosition"), let size = attr(element, "AXSize"),
+              CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
+        var p = CGPoint.zero, s = CGSize.zero
+        guard AXValueGetValue(pos as! AXValue, .cgPoint, &p),
+              AXValueGetValue(size as! AXValue, .cgSize, &s) else { return nil }
+        return CGRect(origin: p, size: s)
+    }
+
+    // The image lightbox is a viewport-sized web dialog in the existing
+    // window. Chromium exposes role=dialog as AXGroup + AXApplicationDialog.
+    // Never inspect labels, image URLs or conversation text.
+    static func coversWindow(role: String, subrole: String?, modal: Bool,
+                             rect: CGRect, window: CGRect) -> Bool {
+        guard role == "AXDialog" || role == "AXSheet" ||
+                (role == "AXGroup" && (modal || subrole == "AXApplicationDialog" ||
+                                       subrole == "AXDialog" || subrole == "AXSystemDialog"))
+        else { return false }
+        // Allow for the title bar and transition insets. Inline images,
+        // sidebar editors and ordinary small dialogs must not hide the dock.
+        let overlap = rect.intersection(window)
+        return overlap.width >= window.width * 0.9 && overlap.height >= window.height * 0.84
+    }
+
+    static func hasPreview(pid: pid_t, window: CGRect) -> Bool? {
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.05)
+        let keys = ["AXRole", "AXSubrole", "AXModal", "AXParent"] as CFArray
+        func containsDialog(_ start: AXUIElement) -> Bool? {
+            var node = start
+            for _ in 0..<22 {
+                var values: CFArray?
+                guard AXUIElementCopyMultipleAttributeValues(node, keys, [], &values) == .success,
+                      let fields = values as? [Any], fields.count == 4,
+                      let role = fields[0] as? String else { return nil }
+                if ["AXWebArea", "AXWindow", "AXApplication"].contains(role) { return false }
+                let modal = fields[2] as? Bool == true
+                let subrole = fields[1] as? String
+                if role == "AXDialog" || role == "AXSheet" || (role == "AXGroup" && (modal || subrole != nil)),
+                   let rect = geometry(node),
+                   coversWindow(role: role, subrole: subrole, modal: modal, rect: rect, window: window) {
+                    return true
+                }
+                guard CFGetTypeID(fields[3] as CFTypeRef) == AXUIElementGetTypeID() else { return nil }
+                node = fields[3] as! AXUIElement
+            }
+            return nil
+        }
+        // The backdrop can ignore pointer events, and zooming can move the
+        // focused control. Check both paths without traversing the whole tree.
+        var hit: AXUIElement?
+        var center: Bool?
+        if AXUIElementCopyElementAtPosition(app, Float(window.midX), Float(window.midY), &hit) == .success,
+           let hit {
+            center = containsDialog(hit)
+            if center == true { return true }
+        }
+        if let focus = attr(app, "AXFocusedUIElement"), CFGetTypeID(focus) == AXUIElementGetTypeID(),
+           let focused = containsDialog(focus as! AXUIElement) { return focused }
+        return center
+    }
+
     // Inspect only control roles, bounds and expanded state in the target app.
     static func measure(pid: pid_t, window: CGRect, width: CGFloat,
                         footer: HubDockOverlays.Footer?) -> CGFloat? {
@@ -175,19 +242,6 @@ enum HubAccessibility {
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 0.05)
         let x = window.minX + (footer?.anchor(width) ?? width - 37)
-        func attr(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-            var value: CFTypeRef?
-            guard AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
-            return value
-        }
-        func geometry(_ element: AXUIElement) -> CGRect? {
-            guard let pos = attr(element, "AXPosition"), let size = attr(element, "AXSize"),
-                  CFGetTypeID(pos) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() else { return nil }
-            var p = CGPoint.zero, s = CGSize.zero
-            guard AXValueGetValue(pos as! AXValue, .cgPoint, &p),
-                  AXValueGetValue(size as! AXValue, .cgSize, &s) else { return nil }
-            return CGRect(origin: p, size: s)
-        }
         func controls(at y: CGFloat) -> [(AXUIElement, String)] {
             var node: AXUIElement?
             guard AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &node) == .success else { return [] }
