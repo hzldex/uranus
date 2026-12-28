@@ -50,6 +50,13 @@ struct DockSmoke {
         precondition(HubAccessibility.viewerLabel("关闭图片预览"))
         precondition(!HubAccessibility.viewerLabel("Close"))
         precondition(!HubAccessibility.viewerLabel("Download image"))
+        // A 1728x1050 host returning the same scroll area at every
+        // position needs deeper AX access, even after real controls were seen.
+        precondition(HubAccessibility.isShell("AXScrollArea", frame: host, window: host))
+        precondition(HubAccessibility.isShell("AXWebArea", frame: viewport, window: host))
+        precondition(!HubAccessibility.isShell("AXScrollArea", frame: original, window: host))
+        precondition(!HubAccessibility.isShell("AXGroup", frame: host, window: host))
+        precondition(!HubAccessibility.isShell("AXScrollArea", frame: host.offsetBy(dx: 1728, dy: 0), window: host))
         var preview = HubPreviewState()
         preview.observe(true)
         preview.observe(false)

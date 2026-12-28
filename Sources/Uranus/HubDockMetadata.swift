@@ -224,6 +224,42 @@ enum HubAccessibility {
         }
     }
 
+    // A full-window Chromium scroll area is present in normal chat too.
+    // Request the web tree in that case, but never treat the shell as a modal.
+    static func isShell(_ role: String?, frame: CGRect, window: CGRect) -> Bool {
+        guard role == "AXScrollArea" || role == "AXWebArea" || role == "AXWindow" else { return false }
+        let overlap = frame.intersection(window)
+        return overlap.width >= window.width * 0.9 && overlap.height >= window.height * 0.84
+    }
+
+    // Chromium counts enhanced UI requests and may take two seconds to
+    // materialize the tree. Keep a single request across polls and balance
+    // only our own successful write when the dock stops or the host changes.
+    final class EnhancedAccess: @unchecked Sendable {
+        private let app: AXUIElement
+        private let key = "AXEnhancedUserInterface" as CFString
+        private let acquired: Bool
+        let status: String
+
+        init(pid: pid_t) {
+            let target = AXUIElementCreateApplication(pid)
+            app = target
+            AXUIElementSetMessagingTimeout(target, 0.1)
+            if HubAccessibility.attr(target, "AXEnhancedUserInterface") as? Bool == true {
+                acquired = false
+                status = "active"
+            } else {
+                let result = AXUIElementSetAttributeValue(target, key, kCFBooleanTrue)
+                acquired = result == .success
+                status = "request-\(result.rawValue)"
+            }
+        }
+
+        deinit {
+            if acquired { AXUIElementSetAttributeValue(app, key, kCFBooleanFalse) }
+        }
+    }
+
     static func viewerLabel(_ label: String) -> Bool {
         switch label {
         case "Close viewer", "Close image preview", "关闭查看器", "关闭图片预览",
@@ -236,6 +272,7 @@ enum HubAccessibility {
         var visible: Bool?
         var sidebar: HubPreviewState.Sidebar = .unknown
         var reason: String = "none"
+        var needsWebTree = false
     }
 
     static func previewSignals(pid: pid_t, window: CGRect, debug: Bool) -> PreviewProbe {
@@ -243,14 +280,16 @@ enum HubAccessibility {
         AXUIElementSetMessagingTimeout(app, 0.05)
         func hit(_ x: CGFloat, _ y: CGFloat) -> AXUIElement? {
             var element: AXUIElement?
-            if AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &element) == .success,
-               let element, attr(element, "AXRole") as? String != "AXWindow" { return element }
-            // Some Electron builds return only the window from the app-level
-            // hit test. Accept a system hit only after checking its process.
+            let hit = AXUIElementCopyElementAtPosition(app, Float(x), Float(y), &element)
+            let local = hit == .success ? element : nil
+            if let local, let role = attr(local, "AXRole") as? String,
+               !["AXWindow", "AXScrollArea", "AXWebArea"].contains(role) { return local }
+            // The app hit may stop at the Chromium shell. Prefer a deeper
+            // system hit only if it belongs to this same process.
             let system = AXUIElementCreateSystemWide()
             var owner: pid_t = 0
             guard AXUIElementCopyElementAtPosition(system, Float(x), Float(y), &element) == .success,
-                  let element, AXUIElementGetPid(element, &owner) == .success, owner == pid else { return nil }
+                  let element, AXUIElementGetPid(element, &owner) == .success, owner == pid else { return local }
             return element
         }
         let focus = attr(app, "AXFocusedUIElement")
@@ -304,6 +343,8 @@ enum HubAccessibility {
                   let a = geometry(top), let b = geometry(bottom) else { return .unknown }
             if a.height > 0 && b.height > 0 && a.height < 66 && b.height < 66 { return .controls }
             guard let topRole = attr(top, "AXRole") as? String, let bottomRole = attr(bottom, "AXRole") as? String,
+                  !isShell(topRole, frame: a, window: window),
+                  !isShell(bottomRole, frame: b, window: window),
                   !["AXWindow", "AXApplication"].contains(topRole),
                   !["AXWindow", "AXApplication"].contains(bottomRole) else { return .unknown }
             if a.intersection(window).height >= window.height * 0.8 &&
@@ -336,6 +377,10 @@ enum HubAccessibility {
             return PreviewProbe(visible: true, sidebar: anchors, reason: "dialog")
         }
         var probe = PreviewProbe(visible: center, sidebar: anchors)
+        if anchors == .unknown, let corner, let frame = geometry(corner),
+           isShell(attr(corner, "AXRole") as? String, frame: frame, window: window) {
+            probe.needsWebTree = true
+        }
         if debug {
             func describe(_ node: AXUIElement?) -> String {
                 guard let node, let role = attr(node, "AXRole") as? String else { return "missing" }

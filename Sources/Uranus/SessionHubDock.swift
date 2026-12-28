@@ -112,6 +112,7 @@ final class SessionHubDock: NSObject, ObservableObject {
     private var preview = HubPreviewState()
     private var previewPending = false
     private var accessibilityPID: pid_t?
+    private var enhancedAccess: HubAccessibility.EnhancedAccess?
     private let tracePreview = ProcessInfo.processInfo.arguments.contains("--trace-hub-preview")
     private var lastPreviewTrace = ""
     private var nextPreview: TimeInterval = 0
@@ -396,6 +397,8 @@ final class SessionHubDock: NSObject, ObservableObject {
         enabled = false
         timer?.invalidate()
         timer = nil
+        enhancedAccess = nil
+        accessibilityPID = nil
         disposeWindows()
     }
 
@@ -463,25 +466,37 @@ final class SessionHubDock: NSObject, ObservableObject {
     }
 
     private func checkPreview(_ host: Host, now: TimeInterval, released: Bool) {
-        guard trusted else { preview = HubPreviewState(); return }
+        guard trusted else {
+            preview = HubPreviewState()
+            enhancedAccess = nil
+            accessibilityPID = nil
+            return
+        }
         if released { nextPreview = 0 }
         guard !previewPending, now >= nextPreview else { return }
         previewPending = true
         let debug = tracePreview
         let configure = accessibilityPID != host.pid
+        if configure { enhancedAccess = nil }
+        let canRequest = enhancedAccess == nil
         accessibilityPID = host.pid
         nextPreview = now + (released || preview.visible ? 0.12 : 0.6)
         Task { @MainActor in
-            let result = await Task.detached(priority: .utility) {
+            let (result, request) = await Task.detached(priority: .utility) {
                 if configure { HubAccessibility.enableWebAccessibility(pid: host.pid) }
-                return HubAccessibility.previewSignals(pid: host.pid, window: host.bounds, debug: debug)
+                let probe = HubAccessibility.previewSignals(pid: host.pid, window: host.bounds, debug: debug)
+                let access = canRequest && probe.needsWebTree ? HubAccessibility.EnhancedAccess(pid: host.pid) : nil
+                return (probe, access)
             }.value
             previewPending = false
-            guard enabled, trusted, self.host == host else { return }
+            guard enabled, trusted, self.host?.pid == host.pid, accessibilityPID == host.pid else { return }
+            if let request { enhancedAccess = request }
+            guard self.host == host else { return }
             let wasVisible = preview.visible
             preview.observe(result.visible, sidebar: result.sidebar)
             if debug {
-                let trace = "\(preview.visible) \(result.sidebar) \(result.reason)"
+                let access = enhancedAccess?.status ?? "default"
+                let trace = "\(preview.visible) \(result.sidebar) \(result.reason) web=\(access)"
                 if lastPreviewTrace != trace {
                     lastPreviewTrace = trace
                     NSLog("HubPreview %@", trace)
